@@ -198,7 +198,7 @@ def download_folder(
 
     if output is None:
         output = os.getcwd() + osp.sep
-    if output.endswith(osp.sep):
+    if output.endswith(tuple(sep for sep in (osp.sep, osp.altsep) if sep)):
         root_dir = osp.join(output, gdrive_file.name)
         if not (skip_download or resume or clobber) and osp.lexists(root_dir):
             raise DownloadError(

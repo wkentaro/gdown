@@ -706,11 +706,16 @@ def _download_over_existing_ssh_dir(
         )
 
 
+@pytest.mark.parametrize("separator", [None, *filter(None, (osp.sep, osp.altsep))])
 def test_download_folder_refuses_existing_server_named_root(
-    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separator: str | None
 ) -> None:
     with pytest.raises(DownloadError, match="already exists"):
-        _download_over_existing_ssh_dir(tmp_path=tmp_path, monkeypatch=monkeypatch)
+        _download_over_existing_ssh_dir(
+            tmp_path=tmp_path,
+            monkeypatch=monkeypatch,
+            output=None if separator is None else str(tmp_path) + separator,
+        )
 
     assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == b"local"
 
