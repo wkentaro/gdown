@@ -72,6 +72,10 @@ gdown https://drive.google.com/uc?id=0B9P1L--7Wd2vU3VUVlFnbTgtS2c -O /tmp/spam.t
 gdown https://drive.google.com/uc?id=0B9P1L--7Wd2vU3VUVlFnbTgtS2c --json
 ```
 
+Without `-O`, or with `-O` naming a directory, the file takes the name Google
+Drive reports. Like wget, gdown keeps an existing file of that name and saves
+the download as `NAME.1`, `NAME.2`, and so on; pass `--clobber` to replace it.
+
 `--json` is in beta and its output format may change in a future release; pass
 `--quiet` to silence the beta warning in scripts. The output is an array of
 `{url, path}` entries, where `path` is the filename Google Drive reports. This
