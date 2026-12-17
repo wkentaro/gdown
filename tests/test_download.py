@@ -863,6 +863,37 @@ def test_download_keeps_part_then_resumes_when_body_ends_before_announced_size(
     assert not part.exists()
 
 
+def test_download_resumes_output_whose_name_fills_the_name_limit(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+) -> None:
+    output = tmp_path / ("a" * 235 + "あ" * 5)
+    download_session.get.return_value = build_response(
+        headers={"Content-Length": "10"}, chunks=[b"data"]
+    )
+
+    with pytest.raises(DownloadError, match="received 4 bytes.*announced 10 bytes"):
+        download(url="https://example.com/file", output=str(output), quiet=True)
+
+    (part,) = tmp_path.glob("*.gdown.part")
+    assert part.read_bytes() == b"data"
+
+    download_session.get.side_effect = [
+        download_session.get.return_value,
+        build_response(
+            headers={"Content-Length": "6", "Content-Range": "bytes 4-9/10"},
+            chunks=[b"123456"],
+        ),
+    ]
+    download(
+        url="https://example.com/file", output=str(output), quiet=True, resume=True
+    )
+
+    assert output.read_bytes() == b"data123456"
+    assert not part.exists()
+
+
 def test_download_counts_resumed_bytes_toward_announced_size(
     *,
     tmp_path: Path,
