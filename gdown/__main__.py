@@ -146,7 +146,8 @@ def main() -> None:
         "--clobber",
         action="store_true",
         help="replace an existing file when the server picks the name, instead "
-        "of saving the download as NAME.1, NAME.2, ...",
+        "of saving the download as NAME.1, NAME.2, ...; for a folder, download "
+        "into an existing directory of its name",
     )
     parser.add_argument(
         "--retries",
@@ -282,6 +283,7 @@ def main() -> None:
                 verify=not args.no_check_certificate,
                 user_agent=args.user_agent,
                 resume=args.continue_,
+                clobber=args.clobber,
                 skip_download=args.json,
                 cookies_file=cookies_file,
                 timeout=args.timeout,

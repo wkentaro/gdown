@@ -105,6 +105,11 @@ gdown https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl -
 Folder URLs are detected automatically. A bare folder ID still requires
 `--folder` because file and folder IDs have the same format.
 
+Without `-O`, or with `-O` ending in `/`, the folder takes its Google Drive
+name. If a file or directory of that name already exists, even an empty one,
+gdown refuses to download; pass `--continue` to resume into it or `--clobber`
+to replace its files.
+
 #### Google Docs, Sheets, Slides
 
 ```bash
