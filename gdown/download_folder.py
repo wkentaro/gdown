@@ -97,7 +97,7 @@ def download_folder(
         Defaults to current working directory.
         Without output, or with output ending in a path separator, the folder
         is saved under its Google Drive name, and the download fails if that
-        path already exists unless resume or clobber is True.
+        path already exists unless resume, clobber, or skip_download is True.
     quiet:
         Suppress terminal output.
     proxy:

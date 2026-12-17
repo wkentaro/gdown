@@ -106,9 +106,9 @@ Folder URLs are detected automatically. A bare folder ID still requires
 `--folder` because file and folder IDs have the same format.
 
 Without `-O`, or with `-O` ending in `/`, the folder takes its Google Drive
-name. Like `git clone`, gdown refuses to download it over an existing path of
-that name; pass `--continue` to resume into it or `--clobber` to replace its
-files.
+name. If a file or directory of that name already exists, even an empty one,
+gdown refuses to download; pass `--continue` to resume into it or `--clobber`
+to replace its files.
 
 #### Google Docs, Sheets, Slides
 
