@@ -777,3 +777,32 @@ def test_cli_replaces_server_named_file_only_with_clobber(
         main()
 
     assert (tmp_path / "model.pt").read_bytes() == expected
+
+
+@pytest.mark.parametrize("flag", ["--continue", "--clobber"])
+def test_cli_folder_downloads_into_existing_dir_only_with_flag(
+    *,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "folder").mkdir()
+    root = _GoogleDriveFile(
+        id="root_id", name="folder", type=_GoogleDriveFile.TYPE_FOLDER
+    )
+    with unittest.mock.patch.object(
+        sys.modules["gdown.download_folder"],
+        "_download_and_parse_google_drive_link",
+        return_value=root,
+    ):
+        monkeypatch.setattr(sys, "argv", ["gdown", "--quiet", "--folder", "root_id"])
+        with pytest.raises(SystemExit):
+            main()
+        assert "folder already exists" in capsys.readouterr().err
+
+        monkeypatch.setattr(
+            sys, "argv", ["gdown", "--quiet", "--folder", "root_id", flag]
+        )
+        main()

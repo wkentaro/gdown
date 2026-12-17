@@ -668,6 +668,10 @@ def _download_over_existing_ssh_dir(
     *,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    output: str | None = None,
+    resume: bool = False,
+    clobber: bool = False,
+    skip_download: bool = False,
 ) -> list[str] | list[GoogleDriveFileToDownload]:
     root = _make_folder_root(name=".ssh", child_names=["authorized_keys"])
     keys_path = tmp_path / ".ssh" / "authorized_keys"
@@ -691,7 +695,15 @@ def _download_over_existing_ssh_dir(
             ),
         ),
     ):
-        return download_folder(id="root_id", quiet=True, use_cookies=False)
+        return download_folder(
+            id="root_id",
+            output=output,
+            quiet=True,
+            use_cookies=False,
+            resume=resume,
+            clobber=clobber,
+            skip_download=skip_download,
+        )
 
 
 def test_download_folder_refuses_existing_server_named_root(
@@ -700,4 +712,46 @@ def test_download_folder_refuses_existing_server_named_root(
     with pytest.raises(DownloadError, match="already exists"):
         _download_over_existing_ssh_dir(tmp_path=tmp_path, monkeypatch=monkeypatch)
 
+    assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == b"local"
+
+
+@pytest.mark.parametrize(
+    ("output", "resume", "clobber", "content"),
+    [
+        (None, True, False, b"local"),
+        (None, False, True, b"remote"),
+        (".ssh", False, False, b"remote"),
+    ],
+)
+def test_download_folder_merges_into_existing_root_when_asked(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str | None,
+    resume: bool,
+    clobber: bool,
+    content: bytes,
+) -> None:
+    (file,) = _download_over_existing_ssh_dir(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        output=output,
+        resume=resume,
+        clobber=clobber,
+    )
+
+    assert isinstance(file, str)
+    assert Path(file).read_bytes() == content
+    assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == content
+
+
+def test_download_folder_lists_existing_server_named_root(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (listed,) = _download_over_existing_ssh_dir(
+        tmp_path=tmp_path, monkeypatch=monkeypatch, skip_download=True
+    )
+
+    assert not isinstance(listed, str)
+    assert listed.path == "authorized_keys"
     assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == b"local"
