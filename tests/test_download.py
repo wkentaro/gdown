@@ -165,7 +165,7 @@ def test_download_closes_resources_when_resume_request_raises(
         download_session.get.return_value,
         requests.ConnectionError("range request failed"),
     ]
-    part = tmp_path / "output.partial.part"
+    part = tmp_path / "output.partial.gdown.part"
     part.write_bytes(b"partial")
 
     with pytest.raises(requests.ConnectionError, match="range request failed"):
@@ -869,7 +869,7 @@ def test_download_counts_resumed_bytes_toward_announced_size(
     download_session: unittest.mock.Mock,
 ) -> None:
     output = tmp_path / "output"
-    part = tmp_path / "output.partial.part"
+    part = tmp_path / "output.partial.gdown.part"
     part.write_bytes(b"partial")
     download_session.get.side_effect = [
         build_response(headers={"Content-Length": "11"}, chunks=[b"partial"]),
@@ -892,7 +892,7 @@ def test_download_resumes_only_partial_file_of_its_output(
     tmp_path: Path,
     download_session: unittest.mock.Mock,
 ) -> None:
-    other_part = tmp_path / "report2abcdefgh.part"
+    other_part = tmp_path / "report2abcdefgh.gdown.part"
     other_part.write_bytes(b"BAD")
     output = tmp_path / "report"
     download_session.get.side_effect = [
@@ -956,7 +956,7 @@ def test_download_feeds_resumed_bytes_to_hasher(
     download_session: unittest.mock.Mock,
 ) -> None:
     output = tmp_path / "output"
-    (tmp_path / "output.partial.part").write_bytes(b"partial")
+    (tmp_path / "output.partial.gdown.part").write_bytes(b"partial")
     download_session.get.side_effect = [
         build_response(headers={"Content-Length": "11"}, chunks=[b"partial"]),
         build_response(
@@ -1462,7 +1462,7 @@ def test_download_closes_replaced_responses(
 
     download_session.get.side_effect = get_response
     output = tmp_path / "output"
-    (tmp_path / "output.partial.part").write_bytes(b"partial")
+    (tmp_path / "output.partial.gdown.part").write_bytes(b"partial")
     download(
         id="file-id", output=str(output), resume=True, quiet=True, use_cookies=False
     )

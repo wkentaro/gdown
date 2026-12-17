@@ -538,7 +538,7 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     # length tells this output's partial files from those of a longer name that
     # shares the prefix (e.g. "report" and "report2").
     basename = osp.basename(output)
-    suffix = ".part"
+    suffix = ".gdown.part"
     existing_tmp_files = []
     for file in os.listdir(osp.dirname(output) or "."):
         if (
