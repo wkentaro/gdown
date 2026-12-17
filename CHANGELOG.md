@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## 7.0.0 - 2026-12-17
+
+### Changed
+
+- Show Google's error text on a Drive confirmation page with its HTML entities and markup removed, and fall back to the usual message when that text is blank. ([#567](https://github.com/wkentaro/gdown/pull/567))
+
+### Fixed
+
+- Export Google Slides in the format passed to `--format` when Google serves the file from `drive.usercontent.google.com`, instead of saving the PPTX. ([#551](https://github.com/wkentaro/gdown/pull/551))
+- Send a current Chrome User-Agent by default instead of a 2014 Chrome 39 one, which Google routes to a legacy download host that blocks automated queries. ([#552](https://github.com/wkentaro/gdown/pull/552))
+- Fail with an error instead of hanging when a Google Docs, Sheets, or Slides export redirects to the editor. ([#558](https://github.com/wkentaro/gdown/pull/558))
+- Name the export URL, including the requested format, when Google cannot export a Docs, Sheets, or Slides file, instead of showing the generic retrieval message. ([#562](https://github.com/wkentaro/gdown/pull/562))
+- Fail a Google Drive download retry that restarts from the beginning when Google answers with a page instead of the file, rather than saving the page. ([#563](https://github.com/wkentaro/gdown/pull/563))
+- Keep `--continue` from picking up another file's partial download when long names share a prefix. Save a numbered copy when the server picks an existing name at the filesystem limit. ([#576](https://github.com/wkentaro/gdown/pull/576))
+
+### Security
+
+- Use `.gdown.part` for partial downloads so `--continue` no longer adopts `.part` files left by other programs. Partial downloads from earlier versions end in `.part` and no longer resume. ([#572](https://github.com/wkentaro/gdown/pull/572))
+- **Breaking:** Rerunning a download whose name the server picks no longer replaces the existing file: gdown saves the new copy as `NAME.1`, `NAME.2`, and so on, like wget. Pass `--clobber` (`clobber=True`) to replace it. ([#573](https://github.com/wkentaro/gdown/pull/573))
+- **Breaking:** Rerunning a folder download that takes its Google Drive name now fails when that file or directory exists, instead of downloading into it. Pass `--continue` (`resume=True`) to resume into it or `--clobber` (`clobber=True`) to replace its files. ([#574](https://github.com/wkentaro/gdown/pull/574))
+
 ## 6.5.2 - 2026-11-18
 
 ### Fixed
