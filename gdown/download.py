@@ -826,8 +826,9 @@ def download(
         Output filename/directory. Default is basename of URL.
         If output is an existing directory or ends with a path separator,
         the basename will be appended automatically. When the name comes from
-        the server this way (or output is None), an existing file is kept and
-        the download is saved as name.1, name.2, ... unless clobber is True.
+        the server this way (or output is None), an existing file or directory
+        is kept and the download is saved as name.1, name.2, ... unless
+        clobber is True.
     quiet:
         Suppress terminal output. Default is False.
     proxy:
@@ -1000,8 +1001,10 @@ def download(
         if output is None:
             output = filename_from_url
 
-        if isinstance(output, str) and (
-            output.endswith(("/", "\\")) or osp.isdir(output)
+        if (
+            isinstance(output, str)
+            and not keep_existing
+            and (output.endswith(("/", "\\")) or osp.isdir(output))
         ):
             if not osp.exists(output):
                 os.makedirs(output)

@@ -1638,6 +1638,24 @@ def test_download_keeps_partial_when_publishing_without_hard_links_fails(
     assert partial.read_bytes() == b"server"
 
 
+def test_download_numbers_server_name_taken_by_a_directory(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_session: unittest.mock.Mock,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "report.txt").mkdir()
+    _serve_drive_file(session=download_session, name="report.txt")
+
+    written = download(url=DRIVE_URL, use_cookies=False, quiet=True)
+
+    assert isinstance(written, str)
+    assert Path(written).resolve() == tmp_path / "report.txt.1"
+    assert (tmp_path / "report.txt.1").read_bytes() == b"server"
+    assert list((tmp_path / "report.txt").iterdir()) == []
+
+
 def test_download_does_not_promise_resume_when_resume_would_skip(
     *, tmp_path: Path, download_session: unittest.mock.Mock
 ) -> None:
