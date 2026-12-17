@@ -895,6 +895,51 @@ def test_download_resumes_output_whose_name_fills_the_name_limit(
     assert not part.exists()
 
 
+def test_download_resume_keeps_long_names_with_a_shared_prefix_apart(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+) -> None:
+    first = tmp_path / ("あ" * 80 + "-first")
+    second = tmp_path / ("あ" * 80 + "-second")
+    download_session.get.return_value = build_response(
+        headers={"Content-Length": "10"}, chunks=[b"FIRST"]
+    )
+    with pytest.raises(DownloadError, match="received 5 bytes"):
+        download(url="https://example.com/first", output=str(first), quiet=True)
+    (first_part,) = tmp_path.glob("*.gdown.part")
+
+    download_session.get.return_value = build_response(
+        headers={"Content-Length": "6"}, chunks=[b"SECOND"]
+    )
+    download(
+        url="https://example.com/second", output=str(second), quiet=True, resume=True
+    )
+
+    assert second.read_bytes() == b"SECOND"
+    assert first_part.read_bytes() == b"FIRST"
+
+
+def test_download_resume_ignores_partial_whose_owner_is_ambiguous(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+) -> None:
+    output = tmp_path / ("a" * 236)
+    clipped_part = tmp_path / ("a" * 236 + "abcdefgh.gdown.part")
+    clipped_part.write_bytes(b"LONGER NAME")
+    download_session.get.return_value = build_response(
+        headers={"Content-Length": "4"}, chunks=[b"data"]
+    )
+
+    download(
+        url="https://example.com/file", output=str(output), quiet=True, resume=True
+    )
+
+    assert output.read_bytes() == b"data"
+    assert clipped_part.read_bytes() == b"LONGER NAME"
+
+
 def test_download_counts_resumed_bytes_toward_announced_size(
     *,
     tmp_path: Path,
@@ -1712,6 +1757,62 @@ def test_download_numbers_server_name_taken_by_a_directory(
     assert Path(written).resolve() == tmp_path / "report.txt.1"
     assert (tmp_path / "report.txt.1").read_bytes() == b"server"
     assert list((tmp_path / "report.txt").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "name, numbered",
+    [("a" * 255, "a" * 253 + ".1"), ("あ" * 85, "あ" * 84 + ".1")],
+    ids=["ascii", "multibyte"],
+)
+def test_download_numbers_server_name_that_fills_the_name_limit(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+    name: str,
+    numbered: str,
+) -> None:
+    (tmp_path / name).write_bytes(b"mine")
+    _serve_drive_file(session=download_session, name=name)
+
+    written = download(
+        url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True
+    )
+
+    assert written == str(tmp_path / numbered)
+    assert (tmp_path / numbered).read_bytes() == b"server"
+    assert (tmp_path / name).read_bytes() == b"mine"
+
+
+def test_download_resume_keeps_long_server_names_numbered_alike_apart(
+    *, tmp_path: Path, download_session: unittest.mock.Mock
+) -> None:
+    first = "あ" * 84 + "AB"
+    second = "あ" * 84 + "AC"
+    (tmp_path / first).mkdir()
+    (tmp_path / second).mkdir()
+
+    def serve(*, name: str, length: int, body: bytes) -> None:
+        download_session.get.return_value = build_response(
+            headers={
+                "Content-Disposition": f'attachment; filename="{name}"',
+                "Content-Length": str(length),
+            },
+            chunks=[body],
+        )
+
+    serve(name=first, length=10, body=b"FIRST")
+    with pytest.raises(DownloadError, match="received 5 bytes"):
+        download(url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True)
+    (first_part,) = tmp_path.glob("*.gdown.part")
+
+    serve(name=second, length=6, body=b"SECOND")
+    written = download(
+        url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True, resume=True
+    )
+
+    assert isinstance(written, str)
+    assert Path(written).read_bytes() == b"SECOND"
+    assert first_part.read_bytes() == b"FIRST"
 
 
 def test_download_does_not_promise_resume_when_resume_would_skip(
