@@ -745,3 +745,35 @@ def test_empty_cookies_path_is_rejected(
 
 def test_browser_choices_match_vendored_extractor() -> None:
     assert set(BROWSERS) == set(SUPPORTED_BROWSERS)
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [([], b"mine"), (["--clobber"], b"server")],
+)
+def test_cli_replaces_server_named_file_only_with_clobber(
+    *,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    expected: bytes,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "model.pt").write_bytes(b"mine")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["gdown", "--no-cookies", "--quiet", "child_id", *flags],
+    )
+    sess = unittest.mock.Mock()
+    sess.headers = {}
+    sess.get.return_value = build_response(
+        headers={"Content-Disposition": 'attachment; filename="model.pt"'},
+        chunks=[b"server"],
+    )
+    with unittest.mock.patch.object(
+        sys.modules["gdown.download"], "_get_session", return_value=(sess, "")
+    ):
+        main()
+
+    assert (tmp_path / "model.pt").read_bytes() == expected
