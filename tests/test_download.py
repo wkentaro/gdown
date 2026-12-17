@@ -940,6 +940,18 @@ def test_download_resume_ignores_partial_whose_owner_is_ambiguous(
     assert clipped_part.read_bytes() == b"LONGER NAME"
 
 
+@pytest.mark.usefixtures("download_session")
+def test_download_finishes_when_the_name_limit_is_indeterminate(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "pathconf", lambda *_args: -1, raising=False)
+    output = tmp_path / "report.bin"
+
+    download(url="https://example.com/file", output=str(output), quiet=True)
+
+    assert output.read_bytes() == b"data"
+
+
 def test_download_counts_resumed_bytes_toward_announced_size(
     *,
     tmp_path: Path,
