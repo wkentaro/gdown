@@ -3,6 +3,7 @@ import contextlib
 import datetime
 import email.utils
 import hashlib
+import itertools
 import os
 import os.path as osp
 import random
@@ -575,6 +576,49 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     return tmp_file, False
 
 
+def _numbered_paths(*, path: str) -> Iterator[str]:
+    yield path
+    for number in itertools.count(1):
+        yield f"{path}.{number}"
+
+
+def _first_unused_path(*, path: str) -> str:
+    return next(
+        candidate
+        for candidate in _numbered_paths(path=path)
+        if not osp.lexists(candidate)
+    )
+
+
+def _claim_path(*, tmp_file: str, candidate: str) -> bool:
+    try:
+        os.link(tmp_file, candidate)
+    except FileExistsError:
+        return False
+    except OSError:
+        try:
+            placeholder = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return False
+        try:
+            os.close(placeholder)
+            os.replace(tmp_file, candidate)
+        except BaseException:
+            os.unlink(candidate)
+            raise
+        return True
+    os.unlink(tmp_file)
+    return True
+
+
+def _publish_without_replacing(*, tmp_file: str, path: str) -> str:
+    return next(
+        candidate
+        for candidate in _numbered_paths(path=path)
+        if _claim_path(tmp_file=tmp_file, candidate=candidate)
+    )
+
+
 def _iter_response_chunks(
     *,
     sess: requests.Session,
@@ -585,6 +629,7 @@ def _iter_response_chunks(
     responses: contextlib.ExitStack,
     url: str,
     tmp_file: str | None,
+    partial_resumable: bool,
     start_size: int,
     flush: Callable[[], None],
     pbar: tqdm.tqdm | None,
@@ -674,10 +719,11 @@ def _iter_response_chunks(
             if expected_size is not None:
                 message += f" but the server announced {total} bytes"
             if tmp_file is not None:
-                message += (
-                    f".\nThe received bytes are kept in {tmp_file}, which resume "
-                    "(--continue on the command line) picks up"
-                )
+                message += f".\nThe received bytes are kept in {tmp_file}"
+                if partial_resumable:
+                    message += (
+                        ", which resume (--continue on the command line) picks up"
+                    )
             incomplete = DownloadError(message + ".")
             incomplete.__cause__ = transfer_error
             transfer_error = incomplete
@@ -700,6 +746,7 @@ def _write_response(
     url: str,
     f: BinaryIO,
     tmp_file: str | None,
+    partial_resumable: bool,
     start_size: int,
     quiet: bool,
     speed: float | None,
@@ -728,6 +775,7 @@ def _write_response(
         responses=responses,
         url=url,
         tmp_file=tmp_file,
+        partial_resumable=partial_resumable,
         start_size=start_size,
         flush=f.flush,
         pbar=pbar,
@@ -773,6 +821,7 @@ def download(
     timeout: float | tuple[float, float] | None = None,
     retries: int = 0,
     cancel: threading.Event | None = None,
+    clobber: bool = False,  # noqa: FBT001, FBT002
 ) -> str | BinaryIO | GoogleDriveFileToDownload:  # noqa: GR005 -- public API accepts both call styles
     """Download file from URL.
 
@@ -783,7 +832,10 @@ def download(
     output:
         Output filename/directory. Default is basename of URL.
         If output is an existing directory or ends with a path separator,
-        the basename will be appended automatically.
+        the basename will be appended automatically. When the name comes from
+        the server this way (or output is None), an existing file or directory
+        is kept and the download is saved as name.1, name.2, ... unless
+        clobber is True.
     quiet:
         Suppress terminal output. Default is False.
     proxy:
@@ -847,13 +899,17 @@ def download(
         An event already set cancels before work. The event is never cleared.
         Partial files remain available for resume; caller-owned streams stay open.
         Once final-file publication starts, a late event does not cancel success.
+    clobber:
+        Replace an existing file whose name the server picked instead of saving
+        the download as name.1, name.2, ... Default is False. An output file
+        named by the caller is always replaced.
 
     Returns
     -------
     output:
-        Output filename when downloading. When skip_download is True, a
-        GoogleDriveFileToDownload whose path is the resolved Google Drive
-        filename.
+        Path the file was written to when downloading. When skip_download is
+        True, a GoogleDriveFileToDownload whose path is the resolved Google
+        Drive filename.
 
     Raises
     ------
@@ -948,21 +1004,31 @@ def download(
         if filename_from_url is None:
             filename_from_url = _sanitize_filename(filename=osp.basename(url))
 
+        keep_existing = output is None and not clobber
         if output is None:
             output = filename_from_url
 
-        if isinstance(output, str) and (
-            output.endswith(("/", "\\")) or osp.isdir(output)
+        if (
+            isinstance(output, str)
+            and not keep_existing
+            and (output.endswith(("/", "\\")) or osp.isdir(output))
         ):
             if not osp.exists(output):
                 os.makedirs(output)
             output = osp.join(output, filename_from_url)
+            keep_existing = not clobber
 
+        partial_resumable = False
+        server_named_output = None
         if isinstance(output, str):
             if resume and os.path.isfile(output):
                 if not quiet:
                     print(f"Skipping already downloaded file {output}", file=sys.stderr)
                 return output
+            partial_resumable = not os.path.isfile(output)
+            if keep_existing:
+                server_named_output = output
+                output = _first_unused_path(path=output)
 
             tmp_file, resume = _prepare_partial_file(output=output, resume=resume)
             f = open(tmp_file, "ab")
@@ -1008,6 +1074,7 @@ def download(
             url=url,
             f=f,
             tmp_file=tmp_file,
+            partial_resumable=partial_resumable,
             start_size=start_size,
             quiet=quiet,
             speed=speed,
@@ -1020,7 +1087,15 @@ def download(
     _check_cancelled(cancel=cancel)
     if tmp_file is not None:
         assert isinstance(output, str)
-        shutil.move(tmp_file, output)
+        if server_named_output is None:
+            shutil.move(tmp_file, output)
+        else:
+            published = _publish_without_replacing(
+                tmp_file=tmp_file, path=server_named_output
+            )
+            if published != output and not quiet:
+                print(f"Saved as: {osp.abspath(published)}", file=sys.stderr)
+            output = published
     if isinstance(output, str) and last_modified_time:
         mtime = last_modified_time.timestamp()
         os.utime(output, (mtime, mtime))

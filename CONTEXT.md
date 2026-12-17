@@ -17,7 +17,7 @@ The `--json` output: a JSON array of `{url, path}` entries describing what would
 _Avoid_: manifest, index, dump
 
 **path** (in a Listing entry):
-The location a file would be written to, relative to the download root. For a folder, includes the directory structure. For a single file, it is the bare Drive filename. Always a real Drive filename; never a URL-basename fallback. A folder Listing resolves the export filename of each Google-native file with one request per such file; ordinary files are never probed. If any probe fails, the whole Listing fails.
+The Drive filename a download starts from, relative to the download root. For a folder, includes the directory structure, and the folder download writes each file there. For a single file, it is the bare Drive filename; a real download that finds that name taken locally saves to it with a numeric suffix (`name.1`, `name.2`, ...) unless `--clobber` is passed. Always a real Drive filename; never a URL-basename fallback. A folder Listing resolves the export filename of each Google-native file with one request per such file; ordinary files are never probed. If any probe fails, the whole Listing fails.
 
 **Cookies file**:
 The one Netscape-format file gdown reads when it opens a session and rewrites while resolving each Google Drive file, even under `--json`, `~/.cache/gdown/cookies.txt` unless `--cookies` names another. `--cookies-from-browser` copies a browser's Google cookies into it, after which it holds a signed-in session and is written owner-only.

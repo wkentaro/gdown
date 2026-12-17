@@ -236,6 +236,7 @@ def download_folder(
                 skip_download=skip_download,
                 timeout=timeout,
                 retries=retries,
+                clobber=True,
             )
         except DownloadError as e:
             if skip_download:

@@ -143,6 +143,12 @@ def main() -> None:
         "skipping fully downloaded ones",
     )
     parser.add_argument(
+        "--clobber",
+        action="store_true",
+        help="replace an existing file when the server picks the name, instead "
+        "of saving the download as NAME.1, NAME.2, ...",
+    )
+    parser.add_argument(
         "--retries",
         type=int,
         default=0,
@@ -292,6 +298,7 @@ def main() -> None:
                 verify=not args.no_check_certificate,
                 id=id,
                 resume=args.continue_,
+                clobber=args.clobber,
                 format=args.format,
                 user_agent=args.user_agent,
                 skip_download=args.json,

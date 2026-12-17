@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import gzip
 import hashlib
 import http.cookiejar
@@ -1500,3 +1501,233 @@ def test_download_closes_replaced_responses(
     assert output.read_bytes() == b"partialdata"
     assert all(body.closed for body in bodies)
     download_session.close.assert_called_once_with()
+
+
+DRIVE_URL: Final[str] = "https://drive.google.com/uc?id=file_id"
+
+
+def _serve_drive_file(
+    *, session: unittest.mock.Mock, name: str, body: bytes = b"server"
+) -> None:
+    session.get.side_effect = lambda *_args, **_kwargs: build_response(
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Content-Length": str(len(body)),
+        },
+        chunks=[body],
+    )
+
+
+@pytest.mark.parametrize("output_kind", ["none", "directory", "separator"])
+def test_download_keeps_existing_file_when_server_picks_the_name(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_session: unittest.mock.Mock,
+    output_kind: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".bashrc").write_bytes(b"mine")
+    _serve_drive_file(session=download_session, name=".bashrc")
+    output = {"none": None, "directory": str(tmp_path), "separator": "./"}[output_kind]
+
+    written = download(url=DRIVE_URL, use_cookies=False, output=output, quiet=True)
+
+    assert isinstance(written, str)
+    assert Path(written).resolve() == tmp_path / ".bashrc.1"
+    assert (tmp_path / ".bashrc").read_bytes() == b"mine"
+    assert (tmp_path / ".bashrc.1").read_bytes() == b"server"
+
+
+def test_download_numbers_each_new_copy(
+    *, tmp_path: Path, download_session: unittest.mock.Mock
+) -> None:
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    written = [
+        download(url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True)
+        for _ in range(3)
+    ]
+
+    assert written == [
+        str(tmp_path / "model.pt"),
+        str(tmp_path / "model.pt.1"),
+        str(tmp_path / "model.pt.2"),
+    ]
+
+
+def test_download_replaces_server_named_file_with_clobber(
+    *, tmp_path: Path, download_session: unittest.mock.Mock
+) -> None:
+    (tmp_path / "model.pt").write_bytes(b"old")
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    written = download(
+        url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True, clobber=True
+    )
+
+    assert written == str(tmp_path / "model.pt")
+    assert (tmp_path / "model.pt").read_bytes() == b"server"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["model.pt"]
+
+
+def test_download_replaces_file_the_caller_named(
+    *, tmp_path: Path, download_session: unittest.mock.Mock
+) -> None:
+    output = tmp_path / "model.pt"
+    output.write_bytes(b"old")
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    written = download(url=DRIVE_URL, use_cookies=False, output=str(output), quiet=True)
+
+    assert written == str(output)
+    assert output.read_bytes() == b"server"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["model.pt"]
+
+
+def test_download_resume_skips_server_named_file_on_disk(
+    *, tmp_path: Path, download_session: unittest.mock.Mock
+) -> None:
+    (tmp_path / "model.pt").write_bytes(b"done")
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    written = download(
+        url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True, resume=True
+    )
+
+    assert written == str(tmp_path / "model.pt")
+    assert (tmp_path / "model.pt").read_bytes() == b"done"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["model.pt"]
+
+
+def test_download_takes_next_name_when_chosen_one_appears_during_transfer(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "model.pt").write_bytes(b"first")
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    def create_chosen_name(_bytes_so_far: int, _bytes_total: int | None) -> None:
+        (tmp_path / "model.pt.1").write_bytes(b"racer")
+
+    written = download(
+        url=DRIVE_URL,
+        use_cookies=False,
+        output=str(tmp_path),
+        progress=create_chosen_name,
+    )
+
+    assert written == str(tmp_path / "model.pt.2")
+    assert (tmp_path / "model.pt").read_bytes() == b"first"
+    assert (tmp_path / "model.pt.1").read_bytes() == b"racer"
+    assert (tmp_path / "model.pt.2").read_bytes() == b"server"
+    stderr = capsys.readouterr().err
+    assert f"To: {tmp_path / 'model.pt.1'}" in stderr
+    assert f"Saved as: {tmp_path / 'model.pt.2'}" in stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
+def test_download_keeps_dangling_symlink_at_server_name(
+    *, tmp_path: Path, download_session: unittest.mock.Mock
+) -> None:
+    link = tmp_path / "model.pt"
+    link.symlink_to(tmp_path / "missing")
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    written = download(
+        url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True
+    )
+
+    assert written == str(tmp_path / "model.pt.1")
+    assert link.is_symlink()
+    assert not (tmp_path / "missing").exists()
+
+
+def test_download_publishes_without_hard_links(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_session: unittest.mock.Mock,
+) -> None:
+    def link_unsupported(_src: str, _dst: str) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", link_unsupported)
+    (tmp_path / "model.pt").write_bytes(b"mine")
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    written = download(
+        url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True
+    )
+
+    assert written == str(tmp_path / "model.pt.1")
+    assert (tmp_path / "model.pt").read_bytes() == b"mine"
+    assert (tmp_path / "model.pt.1").read_bytes() == b"server"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "model.pt",
+        "model.pt.1",
+    ]
+
+
+def test_download_keeps_partial_when_publishing_without_hard_links_fails(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_session: unittest.mock.Mock,
+) -> None:
+    def link_unsupported(_src: str, _dst: str) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    def replace_fails(_src: str, _dst: str) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "link", link_unsupported)
+    monkeypatch.setattr(os, "replace", replace_fails)
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    with pytest.raises(OSError, match="Input/output error"):
+        download(url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True)
+
+    assert not (tmp_path / "model.pt").exists()
+    (partial,) = tmp_path.iterdir()
+    assert partial.name.endswith(".part")
+    assert partial.read_bytes() == b"server"
+
+
+def test_download_numbers_server_name_taken_by_a_directory(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_session: unittest.mock.Mock,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "report.txt").mkdir()
+    _serve_drive_file(session=download_session, name="report.txt")
+
+    written = download(url=DRIVE_URL, use_cookies=False, quiet=True)
+
+    assert isinstance(written, str)
+    assert Path(written).resolve() == tmp_path / "report.txt.1"
+    assert (tmp_path / "report.txt.1").read_bytes() == b"server"
+    assert list((tmp_path / "report.txt").iterdir()) == []
+
+
+def test_download_does_not_promise_resume_when_resume_would_skip(
+    *, tmp_path: Path, download_session: unittest.mock.Mock
+) -> None:
+    (tmp_path / "model.pt").write_bytes(b"mine")
+    download_session.get.return_value = build_response(
+        headers={
+            "Content-Disposition": 'attachment; filename="model.pt"',
+            "Content-Length": "10",
+        },
+        chunks=[b"data"],
+    )
+
+    with pytest.raises(DownloadError) as excinfo:
+        download(url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True)
+
+    assert "resume" not in str(excinfo.value)
+    assert "--continue" not in str(excinfo.value)
