@@ -923,6 +923,33 @@ def test_download_resumes_only_partial_file_of_its_output(
     assert other_part.read_bytes() == b"BAD"
 
 
+def test_download_resume_ignores_part_file_not_written_by_gdown(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+) -> None:
+    unrelated_part = tmp_path / "ubuntu-22.04.iso.part"
+    unrelated_part.write_bytes(b"unrelated")
+    download_session.get.return_value = build_response(
+        headers={
+            "Content-Length": "4",
+            "Content-Disposition": 'attachment; filename="ubuntu-2"',
+        },
+        chunks=[b"data"],
+    )
+
+    download(
+        id="0B9P1L--7Wd2vU3VUVlFnbTgtS2c",
+        output=str(tmp_path) + os.sep,
+        quiet=True,
+        use_cookies=False,
+        resume=True,
+    )
+
+    assert (tmp_path / "ubuntu-2").read_bytes() == b"data"
+    assert unrelated_part.read_bytes() == b"unrelated"
+
+
 def test_download_feeds_resumed_bytes_to_hasher(
     *,
     tmp_path: Path,
