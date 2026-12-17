@@ -593,8 +593,12 @@ def _claim_path(*, tmp_file: str, candidate: str) -> bool:
             placeholder = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             return False
-        os.close(placeholder)
-        os.replace(tmp_file, candidate)
+        try:
+            os.close(placeholder)
+            os.replace(tmp_file, candidate)
+        except BaseException:
+            os.unlink(candidate)
+            raise
         return True
     os.unlink(tmp_file)
     return True

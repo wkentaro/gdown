@@ -1613,6 +1613,31 @@ def test_download_publishes_without_hard_links(
     ]
 
 
+def test_download_keeps_partial_when_publishing_without_hard_links_fails(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_session: unittest.mock.Mock,
+) -> None:
+    def link_unsupported(_src: str, _dst: str) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    def replace_fails(_src: str, _dst: str) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "link", link_unsupported)
+    monkeypatch.setattr(os, "replace", replace_fails)
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    with pytest.raises(OSError, match="Input/output error"):
+        download(url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True)
+
+    assert not (tmp_path / "model.pt").exists()
+    (partial,) = tmp_path.iterdir()
+    assert partial.name.endswith(".part")
+    assert partial.read_bytes() == b"server"
+
+
 def test_download_does_not_promise_resume_when_resume_would_skip(
     *, tmp_path: Path, download_session: unittest.mock.Mock
 ) -> None:
