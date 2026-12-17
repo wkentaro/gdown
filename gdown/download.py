@@ -534,19 +534,37 @@ def _get_download_response(
         )
 
 
+def _name_max(*, dirname: str) -> int:
+    try:
+        name_max = os.pathconf(dirname or ".", "PC_NAME_MAX")
+    except (AttributeError, OSError, ValueError):
+        return 255
+    return name_max if name_max > 0 else 255
+
+
+def _clip_name(*, name: str, size: int) -> str:
+    while name and len(os.fsencode(name)) > size:
+        name = name[:-1]
+    return name
+
+
+def _partial_file_prefix(*, output: str, suffix: str) -> str:
+    max_character_bytes = 4
+    basename = osp.basename(output)
+    budget = _name_max(dirname=osp.dirname(output)) - 8 - len(os.fsencode(suffix))
+    if len(os.fsencode(basename)) + max_character_bytes <= budget:
+        return basename
+    digest = "." + hashlib.sha256(os.fsencode(basename)).hexdigest()[:16]
+    return _clip_name(name=basename, size=budget - len(digest)) + digest
+
+
 def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     # NamedTemporaryFile names are prefix + 8 random characters + suffix, so the
     # length tells this output's partial files from those of a longer name that
     # shares the prefix (e.g. "report" and "report2").
     suffix = ".gdown.part"
     dirname = osp.dirname(output) or "."
-    try:
-        name_max = os.pathconf(dirname, "PC_NAME_MAX")
-    except (AttributeError, OSError, ValueError):
-        name_max = 255
-    prefix = osp.basename(output)
-    while len(os.fsencode(prefix + suffix)) + 8 > name_max:
-        prefix = prefix[:-1]
+    prefix = _partial_file_prefix(output=output, suffix=suffix)
     existing_tmp_files = []
     for file in os.listdir(dirname):
         if (
@@ -578,8 +596,12 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
 
 def _numbered_paths(*, path: str) -> Iterator[str]:
     yield path
+    basename = osp.basename(path)
+    head = path[: len(path) - len(basename)]
+    name_max = _name_max(dirname=osp.dirname(path))
     for number in itertools.count(1):
-        yield f"{path}.{number}"
+        suffix = f".{number}"
+        yield head + _clip_name(name=basename, size=name_max - len(suffix)) + suffix
 
 
 def _first_unused_path(*, path: str) -> str:
@@ -1030,7 +1052,9 @@ def download(
                 server_named_output = output
                 output = _first_unused_path(path=output)
 
-            tmp_file, resume = _prepare_partial_file(output=output, resume=resume)
+            tmp_file, resume = _prepare_partial_file(
+                output=server_named_output or output, resume=resume
+            )
             f = open(tmp_file, "ab")
             stack.callback(f.close)
         else:
