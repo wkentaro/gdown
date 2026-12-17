@@ -150,7 +150,7 @@ def test_download_closes_resources_when_progress_raises(
     pbar.close.assert_called_once_with()
     assert opened_files[0].closed
     download_session.close.assert_called_once_with()
-    part_files = list(tmp_path.glob("output*.part"))
+    part_files = list(tmp_path.glob("output*.gdown.part"))
     assert len(part_files) == 1
     assert part_files[0].read_bytes() == b"data"
 
@@ -257,7 +257,7 @@ def test_download_propagates_pbar_close_error_and_keeps_part(
     assert opened_files[0].closed
     download_session.close.assert_called_once_with()
     assert not output.exists()
-    part_files = list(tmp_path.glob("output*.part"))
+    part_files = list(tmp_path.glob("output*.gdown.part"))
     assert len(part_files) == 1
     assert part_files[0].read_bytes() == b"data"
 
@@ -845,7 +845,7 @@ def test_download_keeps_part_then_resumes_when_body_ends_before_announced_size(
         download(url="https://example.com/file", output=str(output), quiet=True)
 
     assert not output.exists()
-    (part,) = tmp_path.glob("output*.part")
+    (part,) = tmp_path.glob("output*.gdown.part")
     assert part.read_bytes() == b"data"
 
     download_session.get.side_effect = [
@@ -936,7 +936,7 @@ def test_download_resumes_only_partial_file_of_its_output(
             url="https://example.com/file", output=str(output), quiet=True, resume=True
         )
     assert other_part.read_bytes() == b"BAD"
-    (part,) = set(tmp_path.glob("*.part")) - {other_part}
+    (part,) = set(tmp_path.glob("*.gdown.part")) - {other_part}
     assert part.read_bytes() == b"GOO"
 
     download_session.get.side_effect = [
@@ -1141,7 +1141,7 @@ def test_download_keeps_part_when_the_connection_closes_early(
 
     server.server_close()
     assert not output.exists()
-    (part,) = tmp_path.glob("output*.part")
+    (part,) = tmp_path.glob("output*.gdown.part")
     # How much of the unfinished chunk survives depends on the HTTP client.
     assert len(part.read_bytes()) >= CHUNK_SIZE
 

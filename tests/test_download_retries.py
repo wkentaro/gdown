@@ -140,7 +140,7 @@ def test_retry_budget_does_not_reset_after_progress(
     with pytest.raises(DownloadError, match="incomplete"):
         download(url=url, output=str(output), retries=1, quiet=True, use_cookies=False)
     assert not output.exists()
-    assert next(tmp_path.glob("*.part")).read_bytes() == prefix * 2
+    assert next(tmp_path.glob("*.gdown.part")).read_bytes() == prefix * 2
     assert ranges == [None, f"bytes={CHUNK_SIZE}-"]
 
 
@@ -236,7 +236,7 @@ def test_retry_does_not_intercept_callback_exceptions(
         )
     assert caught.value is error
     assert ranges == [None]
-    assert next(tmp_path.glob("*.part")).read_bytes() == b"data"
+    assert next(tmp_path.glob("*.gdown.part")).read_bytes() == b"data"
 
 
 @pytest.mark.parametrize("status", [403, 429, 503])

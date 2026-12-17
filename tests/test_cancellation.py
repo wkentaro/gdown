@@ -174,7 +174,9 @@ def test_cancel_interrupts_network_before_timeout(
         expected_paths *= 2
     assert download_server.paths == expected_paths
     if phase != "headers":
-        assert next(tmp_path.glob("model*.part")).read_bytes() == b"x" * CHUNK_SIZE
+        assert (
+            next(tmp_path.glob("model*.gdown.part")).read_bytes() == b"x" * CHUNK_SIZE
+        )
 
 
 @both_schemes
