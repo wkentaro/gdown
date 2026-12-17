@@ -150,7 +150,7 @@ def test_download_closes_resources_when_progress_raises(
     pbar.close.assert_called_once_with()
     assert opened_files[0].closed
     download_session.close.assert_called_once_with()
-    part_files = list(tmp_path.glob("output*.part"))
+    part_files = list(tmp_path.glob("output*.gdown.part"))
     assert len(part_files) == 1
     assert part_files[0].read_bytes() == b"data"
 
@@ -165,7 +165,7 @@ def test_download_closes_resources_when_resume_request_raises(
         download_session.get.return_value,
         requests.ConnectionError("range request failed"),
     ]
-    part = tmp_path / "output.partial.part"
+    part = tmp_path / "output.partial.gdown.part"
     part.write_bytes(b"partial")
 
     with pytest.raises(requests.ConnectionError, match="range request failed"):
@@ -257,7 +257,7 @@ def test_download_propagates_pbar_close_error_and_keeps_part(
     assert opened_files[0].closed
     download_session.close.assert_called_once_with()
     assert not output.exists()
-    part_files = list(tmp_path.glob("output*.part"))
+    part_files = list(tmp_path.glob("output*.gdown.part"))
     assert len(part_files) == 1
     assert part_files[0].read_bytes() == b"data"
 
@@ -845,7 +845,38 @@ def test_download_keeps_part_then_resumes_when_body_ends_before_announced_size(
         download(url="https://example.com/file", output=str(output), quiet=True)
 
     assert not output.exists()
-    (part,) = tmp_path.glob("output*.part")
+    (part,) = tmp_path.glob("output*.gdown.part")
+    assert part.read_bytes() == b"data"
+
+    download_session.get.side_effect = [
+        download_session.get.return_value,
+        build_response(
+            headers={"Content-Length": "6", "Content-Range": "bytes 4-9/10"},
+            chunks=[b"123456"],
+        ),
+    ]
+    download(
+        url="https://example.com/file", output=str(output), quiet=True, resume=True
+    )
+
+    assert output.read_bytes() == b"data123456"
+    assert not part.exists()
+
+
+def test_download_resumes_output_whose_name_fills_the_name_limit(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+) -> None:
+    output = tmp_path / ("a" * 235 + "あ" * 5)
+    download_session.get.return_value = build_response(
+        headers={"Content-Length": "10"}, chunks=[b"data"]
+    )
+
+    with pytest.raises(DownloadError, match="received 4 bytes.*announced 10 bytes"):
+        download(url="https://example.com/file", output=str(output), quiet=True)
+
+    (part,) = tmp_path.glob("*.gdown.part")
     assert part.read_bytes() == b"data"
 
     download_session.get.side_effect = [
@@ -869,7 +900,7 @@ def test_download_counts_resumed_bytes_toward_announced_size(
     download_session: unittest.mock.Mock,
 ) -> None:
     output = tmp_path / "output"
-    part = tmp_path / "output.partial.part"
+    part = tmp_path / "output.partial.gdown.part"
     part.write_bytes(b"partial")
     download_session.get.side_effect = [
         build_response(headers={"Content-Length": "11"}, chunks=[b"partial"]),
@@ -892,7 +923,7 @@ def test_download_resumes_only_partial_file_of_its_output(
     tmp_path: Path,
     download_session: unittest.mock.Mock,
 ) -> None:
-    other_part = tmp_path / "report2abcdefgh.part"
+    other_part = tmp_path / "report2abcdefgh.gdown.part"
     other_part.write_bytes(b"BAD")
     output = tmp_path / "report"
     download_session.get.side_effect = [
@@ -905,7 +936,7 @@ def test_download_resumes_only_partial_file_of_its_output(
             url="https://example.com/file", output=str(output), quiet=True, resume=True
         )
     assert other_part.read_bytes() == b"BAD"
-    (part,) = set(tmp_path.glob("*.part")) - {other_part}
+    (part,) = set(tmp_path.glob("*.gdown.part")) - {other_part}
     assert part.read_bytes() == b"GOO"
 
     download_session.get.side_effect = [
@@ -923,13 +954,40 @@ def test_download_resumes_only_partial_file_of_its_output(
     assert other_part.read_bytes() == b"BAD"
 
 
+def test_download_resume_ignores_part_file_not_written_by_gdown(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+) -> None:
+    unrelated_part = tmp_path / "ubuntu-22.04.iso.part"
+    unrelated_part.write_bytes(b"unrelated")
+    download_session.get.return_value = build_response(
+        headers={
+            "Content-Length": "4",
+            "Content-Disposition": 'attachment; filename="ubuntu-2"',
+        },
+        chunks=[b"data"],
+    )
+
+    download(
+        id="0B9P1L--7Wd2vU3VUVlFnbTgtS2c",
+        output=str(tmp_path) + os.sep,
+        quiet=True,
+        use_cookies=False,
+        resume=True,
+    )
+
+    assert (tmp_path / "ubuntu-2").read_bytes() == b"data"
+    assert unrelated_part.read_bytes() == b"unrelated"
+
+
 def test_download_feeds_resumed_bytes_to_hasher(
     *,
     tmp_path: Path,
     download_session: unittest.mock.Mock,
 ) -> None:
     output = tmp_path / "output"
-    (tmp_path / "output.partial.part").write_bytes(b"partial")
+    (tmp_path / "output.partial.gdown.part").write_bytes(b"partial")
     download_session.get.side_effect = [
         build_response(headers={"Content-Length": "11"}, chunks=[b"partial"]),
         build_response(
@@ -1083,7 +1141,7 @@ def test_download_keeps_part_when_the_connection_closes_early(
 
     server.server_close()
     assert not output.exists()
-    (part,) = tmp_path.glob("output*.part")
+    (part,) = tmp_path.glob("output*.gdown.part")
     # How much of the unfinished chunk survives depends on the HTTP client.
     assert len(part.read_bytes()) >= CHUNK_SIZE
 
@@ -1435,7 +1493,7 @@ def test_download_closes_replaced_responses(
 
     download_session.get.side_effect = get_response
     output = tmp_path / "output"
-    (tmp_path / "output.partial.part").write_bytes(b"partial")
+    (tmp_path / "output.partial.gdown.part").write_bytes(b"partial")
     download(
         id="file-id", output=str(output), resume=True, quiet=True, use_cookies=False
     )

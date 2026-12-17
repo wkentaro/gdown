@@ -478,7 +478,7 @@ def test_download_folder_resumes_google_native_export_filename(
                 id="root_id", output=str(tmp_path), quiet=True, use_cookies=False
             )
 
-        (part,) = tmp_path.glob("report.v2.pptx*.part")
+        (part,) = tmp_path.glob("report.v2.pptx*.gdown.part")
         files = download_folder(
             id="root_id",
             output=str(tmp_path),
@@ -597,7 +597,7 @@ def test_download_folder_continues_after_truncation_then_resumes(
         if quiet:
             assert stderr == ""
         assert not first_path.exists()
-        (part,) = tmp_path.glob("first.txt*.part")
+        (part,) = tmp_path.glob("first.txt*.gdown.part")
         assert part.read_bytes() == b"data"
         assert second_path.read_bytes() == b"second"
 

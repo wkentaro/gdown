@@ -537,14 +537,21 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     # NamedTemporaryFile names are prefix + 8 random characters + suffix, so the
     # length tells this output's partial files from those of a longer name that
     # shares the prefix (e.g. "report" and "report2").
-    basename = osp.basename(output)
-    suffix = ".part"
+    suffix = ".gdown.part"
+    dirname = osp.dirname(output) or "."
+    try:
+        name_max = os.pathconf(dirname, "PC_NAME_MAX")
+    except (AttributeError, OSError, ValueError):
+        name_max = 255
+    prefix = osp.basename(output)
+    while len(os.fsencode(prefix + suffix)) + 8 > name_max:
+        prefix = prefix[:-1]
     existing_tmp_files = []
-    for file in os.listdir(osp.dirname(output) or "."):
+    for file in os.listdir(dirname):
         if (
-            file.startswith(basename)
+            file.startswith(prefix)
             and file.endswith(suffix)
-            and len(file) == len(basename) + 8 + len(suffix)
+            and len(file) == len(prefix) + 8 + len(suffix)
         ):
             existing_tmp_files.append(osp.join(osp.dirname(output), file))
     if resume and existing_tmp_files:
@@ -559,7 +566,7 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     # Close the temporary file before reopening it for Windows compatibility (#153).
     tmp_file_obj = tempfile.NamedTemporaryFile(
         suffix=suffix,
-        prefix=basename,
+        prefix=prefix,
         dir=osp.dirname(output),
         delete=False,
     )

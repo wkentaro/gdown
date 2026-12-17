@@ -140,7 +140,7 @@ def test_retry_budget_does_not_reset_after_progress(
     with pytest.raises(DownloadError, match="incomplete"):
         download(url=url, output=str(output), retries=1, quiet=True, use_cookies=False)
     assert not output.exists()
-    assert next(tmp_path.glob("*.part")).read_bytes() == prefix * 2
+    assert next(tmp_path.glob("*.gdown.part")).read_bytes() == prefix * 2
     assert ranges == [None, f"bytes={CHUNK_SIZE}-"]
 
 
@@ -173,7 +173,7 @@ def test_retry_refuses_invalid_range_without_appending(
     if content_range is not None:
         headers["Content-Range"] = content_range
     replies.extend([(200, {"Content-Length": "6"}, b"abcdef"), (status, headers, body)])
-    part = tmp_path / "output.partial.part"
+    part = tmp_path / "output.partial.gdown.part"
     part.write_bytes(b"abc")
     with pytest.raises(DownloadError, match="byte range"):
         download(
@@ -199,7 +199,7 @@ def test_resume_accepts_complete_range_with_unknown_total(
         ]
     )
     output = tmp_path / "output"
-    part = tmp_path / "output.partial.part"
+    part = tmp_path / "output.partial.gdown.part"
     part.write_bytes(b"abc")
     download(url=url, output=str(output), resume=True, quiet=True, use_cookies=False)
     assert output.read_bytes() == b"abcdef"
@@ -236,7 +236,7 @@ def test_retry_does_not_intercept_callback_exceptions(
         )
     assert caught.value is error
     assert ranges == [None]
-    assert next(tmp_path.glob("*.part")).read_bytes() == b"data"
+    assert next(tmp_path.glob("*.gdown.part")).read_bytes() == b"data"
 
 
 @pytest.mark.parametrize("status", [403, 429, 503])
