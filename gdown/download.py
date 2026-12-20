@@ -558,6 +558,17 @@ def _partial_file_prefix(*, output: str, suffix: str) -> str:
     return _clip_name(name=basename, size=budget - len(digest)) + digest
 
 
+def _apply_umask_mode(*, path: str) -> None:
+    # NamedTemporaryFile always creates its file with mode 0o600, but a
+    # finished download should get the mode a plain open() would give it:
+    # 0o666 masked by the current umask (#583).
+    if sys.platform == "win32":
+        return
+    mask = os.umask(0)
+    os.umask(mask)
+    os.chmod(path, 0o666 & ~mask)
+
+
 def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     # NamedTemporaryFile names are prefix + 8 random characters + suffix, so the
     # length tells this output's partial files from those of a longer name that
@@ -581,6 +592,7 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
             lines.append("")
             lines.append("Please remove them except one to resume downloading.")
             raise DownloadError("\n".join(lines))
+        _apply_umask_mode(path=existing_tmp_files[0])
         return existing_tmp_files[0], True
     # Close the temporary file before reopening it for Windows compatibility (#153).
     tmp_file_obj = tempfile.NamedTemporaryFile(
@@ -591,6 +603,7 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
     )
     tmp_file = tmp_file_obj.name
     tmp_file_obj.close()
+    _apply_umask_mode(path=tmp_file)
     return tmp_file, False
 
 

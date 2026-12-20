@@ -1176,6 +1176,39 @@ def test_download_reports_unknown_total_for_compressed_response(
         pbar.update.assert_called_once_with(len(body))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+@pytest.mark.parametrize(
+    ("mask", "expected"), [(0o022, 0o644), (0o077, 0o600), (0o002, 0o664)]
+)
+def test_download_mode_respects_umask(
+    *, tmp_path: Path, mask: int, expected: int
+) -> None:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b"data"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    output = tmp_path / "output"
+    old_mask = os.umask(mask)
+    try:
+        with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+            threading.Thread(target=server.handle_request, daemon=True).start()
+            download(
+                url=f"http://127.0.0.1:{server.server_port}/",
+                output=str(output),
+                quiet=True,
+                use_cookies=False,
+            )
+    finally:
+        os.umask(old_mask)
+
+    assert output.read_bytes() == b"data"
+    assert os.stat(output).st_mode & 0o777 == expected
+
+
 def test_download_keeps_part_when_the_connection_closes_early(
     *, tmp_path: Path
 ) -> None:
