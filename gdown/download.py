@@ -844,6 +844,8 @@ def download(
     retries: int = 0,
     cancel: threading.Event | None = None,
     clobber: bool = False,  # noqa: FBT001, FBT002
+    *,
+    _reserve_export: Callable[[str], str] | None = None,
 ) -> str | BinaryIO | GoogleDriveFileToDownload:  # noqa: GR005 -- public API accepts both call styles
     """Download file from URL.
 
@@ -1038,6 +1040,8 @@ def download(
             if not osp.exists(output):
                 os.makedirs(output)
             output = osp.join(output, filename_from_url)
+            if _reserve_export is not None:
+                output = _reserve_export(output)
             keep_existing = not clobber
 
         partial_resumable = False

@@ -51,6 +51,47 @@ def _make_folder_root(*, name: str, child_names: list[str]) -> _GoogleDriveFile:
     )
 
 
+def test_download_folder_numbers_duplicate_filenames(*, tmp_path: Path) -> None:
+    root = _make_folder_root(
+        name="folder", child_names=["notes.docx", "notes.docx.1", "notes.docx", "notes"]
+    )
+    root.children[-1].type = _GoogleDriveFile.TYPE_DOCUMENT
+    expected = ["notes.docx", "notes.docx.1", "notes.docx.2", "notes.docx.3"]
+    contents = [b"first", b"numbered", b"duplicate", b"export"]
+    responses = [
+        build_response(
+            headers={"Content-Disposition": 'attachment; filename="notes.docx"'},
+            chunks=[data],
+        )
+        for data in [b"", *contents]
+    ]
+
+    with (
+        unittest.mock.patch.object(
+            sys.modules["gdown.download_folder"],
+            "_download_and_parse_google_drive_link",
+            return_value=root,
+        ),
+        unittest.mock.patch("requests.sessions.Session.get", side_effect=responses),
+    ):
+        listing = download_folder(
+            id="root_id",
+            output=str(tmp_path),
+            quiet=True,
+            use_cookies=False,
+            skip_download=True,
+        )
+        files = download_folder(
+            id="root_id", output=str(tmp_path), quiet=True, use_cookies=False
+        )
+
+    paths = [str(tmp_path / name) for name in expected]
+    assert [item.path for item in listing if not isinstance(item, str)] == expected
+    assert [item.local_path for item in listing if not isinstance(item, str)] == paths
+    assert files == paths
+    assert [(tmp_path / name).read_bytes() for name in expected] == contents
+
+
 def test_root_folder_name_path_traversal_is_sanitized(*, tmp_path: Path) -> None:
     root = _make_folder_root(name="../../evil", child_names=["safe_file.txt"])
     output_dir = str(tmp_path) + osp.sep

@@ -15,6 +15,7 @@ import requests
 
 from .download import GoogleDriveFileToDownload
 from .download import _get_session
+from .download import _numbered_paths
 from .download import _sanitize_filename
 from .download import _validate_retries
 from .download import download
@@ -98,6 +99,7 @@ def download_folder(
         Without output, or with output ending in a path separator, the folder
         is saved under its Google Drive name, and the download fails if that
         path already exists unless resume, clobber, or skip_download is True.
+        Files with the same name in one folder get numeric suffixes (.1, .2, ...).
     quiet:
         Suppress terminal output.
     proxy:
@@ -211,6 +213,23 @@ def download_folder(
     if not skip_download and not osp.exists(root_dir):
         os.makedirs(root_dir)
 
+    # Reserve paths within this download only. Existing files on disk are
+    # handled separately by resume and clobber.
+    reserved = {
+        osp.normcase(osp.join(root_dir, path))
+        for item, path in directory_structure
+        if item is None
+    }
+
+    def reserve(path: str) -> str:
+        name = next(
+            candidate
+            for candidate in _numbered_paths(path=path)
+            if osp.normcase(candidate) not in reserved
+        )
+        reserved.add(osp.normcase(name))
+        return name
+
     files = []
     failed_paths: list[str] = []
     for gdrive_file, path in directory_structure:
@@ -221,20 +240,24 @@ def download_folder(
                 os.makedirs(local_path)
             continue
 
-        if skip_download and not gdrive_file.is_google_native():
-            files.append(
-                GoogleDriveFileToDownload(
-                    id=gdrive_file.id, path=path, local_path=local_path
-                )
-            )
-            continue
-
-        download_output = local_path
-        if gdrive_file.is_google_native():
+        native = gdrive_file.is_google_native()
+        if native:
             # The folder view omits the selected export extension.
             download_output = (
                 None if skip_download else osp.dirname(local_path) + osp.sep
             )
+        else:
+            local_path = reserve(local_path)
+            if skip_download:
+                path = osp.join(osp.dirname(path), osp.basename(local_path))
+                files.append(
+                    GoogleDriveFileToDownload(
+                        id=gdrive_file.id, path=path, local_path=local_path
+                    )
+                )
+                continue
+            download_output = local_path
+
         try:
             downloaded_file = download(
                 url="https://drive.google.com/uc?id=" + gdrive_file.id,
@@ -251,6 +274,7 @@ def download_folder(
                 timeout=timeout,
                 retries=retries,
                 clobber=True,
+                _reserve_export=reserve if native else None,
             )
         except DownloadError as e:
             if skip_download:
@@ -262,12 +286,14 @@ def download_folder(
 
         if skip_download:
             assert isinstance(downloaded_file, GoogleDriveFileToDownload)
-            path = osp.join(osp.dirname(path), downloaded_file.path)
+            export_path = osp.join(osp.dirname(local_path), downloaded_file.path)
+            local_path = reserve(export_path)
+            path = osp.join(osp.dirname(path), osp.basename(local_path))
             files.append(
                 GoogleDriveFileToDownload(
                     id=gdrive_file.id,
                     path=path,
-                    local_path=osp.join(root_dir, path),
+                    local_path=local_path,
                 )
             )
         else:
