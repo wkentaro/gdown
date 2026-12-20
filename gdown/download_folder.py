@@ -200,7 +200,8 @@ def download_folder(
         output = os.getcwd() + osp.sep
     if output.endswith(tuple(sep for sep in (osp.sep, osp.altsep) if sep)):
         root_dir = osp.join(output, gdrive_file.name)
-        if not (skip_download or resume or clobber) and osp.lexists(root_dir):
+        exclusive_root = not (skip_download or resume or clobber)
+        if exclusive_root and osp.lexists(root_dir):
             raise DownloadError(
                 f"{root_dir} already exists. Pass resume (--continue on the "
                 "command line) to resume into it, or clobber (--clobber) to "
@@ -208,8 +209,21 @@ def download_folder(
             )
     else:
         root_dir = output
-    if not skip_download and not osp.exists(root_dir):
-        os.makedirs(root_dir)
+        exclusive_root = False
+    if not skip_download:
+        if exclusive_root:
+            # Create the Drive-named root exclusively (#579): a path created
+            # after the lexists check above must not be merged into.
+            try:
+                os.makedirs(root_dir)
+            except FileExistsError:
+                raise DownloadError(
+                    f"{root_dir} already exists. Pass resume (--continue on "
+                    "the command line) to resume into it, or clobber "
+                    "(--clobber) to replace its files."
+                ) from None
+        elif not osp.exists(root_dir):
+            os.makedirs(root_dir)
 
     files = []
     failed_paths: list[str] = []
