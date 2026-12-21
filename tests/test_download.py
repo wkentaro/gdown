@@ -457,6 +457,33 @@ def _mock_session_requesting_each_url_once(
 
 
 @pytest.mark.parametrize(
+    "page_url",
+    [
+        pytest.param(
+            "https://docs.google.com/presentation/d/slides-id/edit", id="editor"
+        ),
+        pytest.param("https://accounts.google.com/v3/signin/identifier", id="sign-in"),
+    ],
+)
+def test_direct_export_page_is_rejected(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page_url: str
+) -> None:
+    # #571
+    export_url = "https://docs.google.com/presentation/d/slides-id/export?format=pdf"
+    page = build_response(
+        headers={"Content-Type": "text/html; charset=utf-8"}, chunks=[b"<html>"]
+    )
+    page.url = page_url
+    _mock_drive_session(monkeypatch=monkeypatch, responses={export_url: page})
+    output = tmp_path / "deck.pdf"
+
+    with pytest.raises(FileURLRetrievalError):
+        download(url=export_url, output=str(output), quiet=True, use_cookies=False)
+
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
     ("export_failure", "format"),
     [
         ("editor", "pdf"),
