@@ -210,16 +210,24 @@ def _load_cookies(*, cookies_file: str) -> MozillaCookieJar:
 
 def _save_cookies(*, cookies: Iterable[Cookie], cookies_file: str) -> None:
     cookies_file = osp.expanduser(cookies_file)
-    cookie_jar = MozillaCookieJar(cookies_file)
-    for cookie in cookies:
-        cookie_jar.set_cookie(cookie)
-    os.makedirs(osp.dirname(cookies_file) or ".", exist_ok=True)
-    # The file can hold a signed-in Google session, so make it owner-only
-    # before any byte is written. The directory is left alone: for a bare
-    # filename it is the working directory.
-    os.close(os.open(cookies_file, flags=os.O_WRONLY | os.O_CREAT, mode=0o600))
-    os.chmod(cookies_file, 0o600)
-    cookie_jar.save(ignore_discard=True)
+    directory = osp.dirname(cookies_file) or "."
+    os.makedirs(directory, exist_ok=True)
+    # Save to a temp file in the same directory and replace cookies_file
+    # with it, so a concurrent reader sees the old file or the new one,
+    # never a truncated one (#577). The temp file is owner-only, as the
+    # file can hold a signed-in Google session.
+    fd, tmp_file = tempfile.mkstemp(dir=directory, prefix=".cookies-")
+    os.close(fd)
+    try:
+        cookie_jar = MozillaCookieJar(tmp_file)
+        for cookie in cookies:
+            cookie_jar.set_cookie(cookie)
+        cookie_jar.save(ignore_discard=True)
+        os.replace(tmp_file, cookies_file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_file)
+        raise
 
 
 class _CookieExtractionLogger(_YDLLogger):
