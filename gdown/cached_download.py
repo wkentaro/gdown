@@ -55,7 +55,8 @@ def cached_download(
     url:
         URL. Google Drive URL is also supported.
     path:
-        Output filename. Default is basename of URL.
+        Output filename. Default is a file in `~/.cache/gdown` named
+        after the URL.
     quiet:
         Suppress terminal output. Default is False.
     postprocess:
