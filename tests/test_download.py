@@ -1596,6 +1596,47 @@ def test_download_keeps_existing_file_when_server_picks_the_name(
     assert (tmp_path / ".bashrc.1").read_bytes() == b"server"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX file modes")
+@pytest.mark.parametrize("umask, mode", [(0o022, 0o644), (0o077, 0o600)])
+@pytest.mark.parametrize("output_kind", ["file", "directory"])
+def test_download_file_mode_follows_umask(
+    *,
+    tmp_path: Path,
+    download_session: unittest.mock.Mock,
+    umask: int,
+    mode: int,
+    output_kind: str,
+) -> None:
+    _serve_drive_file(session=download_session, name="model.pt")
+    output = {"file": tmp_path / "model.pt", "directory": tmp_path}[output_kind]
+
+    previous_umask = os.umask(umask)
+    try:
+        download(url=DRIVE_URL, use_cookies=False, output=str(output), quiet=True)
+    finally:
+        os.umask(previous_umask)
+
+    assert oct((tmp_path / "model.pt").stat().st_mode & 0o777) == oct(mode)
+
+
+def test_download_never_writes_to_a_taken_partial_name(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_session: unittest.mock.Mock,
+) -> None:
+    taken = tmp_path / "model.ptAAAAAAAA.gdown.part"
+    taken.write_bytes(b"mine")
+    tokens = iter(["AAAAAAAA", "BBBBBBBB"])
+    monkeypatch.setattr("secrets.token_urlsafe", lambda _nbytes: next(tokens))
+    _serve_drive_file(session=download_session, name="model.pt")
+
+    download(url=DRIVE_URL, use_cookies=False, output=str(tmp_path), quiet=True)
+
+    assert taken.read_bytes() == b"mine"
+    assert (tmp_path / "model.pt").read_bytes() == b"server"
+
+
 def test_download_numbers_each_new_copy(
     *, tmp_path: Path, download_session: unittest.mock.Mock
 ) -> None:
