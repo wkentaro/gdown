@@ -422,12 +422,32 @@ def _google_export_url(*, kind: str, file_id: str, format: str | None) -> str:
     return f"https://docs.google.com/{kind}/d/{file_id}/export?format={format}"
 
 
+def _parse_google_export_file_id(*, url: str) -> str | None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.hostname != "docs.google.com":
+        return None
+    match = re.match(
+        r"^/(?:a/[^/]+/)?[a-z]+(?:/u/[0-9]+)?/d/([^/]+)/export(?:/|$)",
+        parsed.path,
+    )
+    return match.group(1) if match else None
+
+
+def _is_google_page_url(*, url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    return parsed.hostname == "accounts.google.com" or (
+        parsed.hostname in {"drive.google.com", "docs.google.com"}
+        and parsed.path.rstrip("/").endswith(("/edit", "/view", "/htmlview"))
+    )
+
+
 def _get_download_response(
     *,
     sess: requests.Session,
     responses: contextlib.ExitStack,
     url: str,
     gdrive_file_id: str | None,
+    is_direct_export: bool,
     format: str | None,
     verify: bool | str,
     timeout: float | tuple[float, float] | None,
@@ -436,7 +456,7 @@ def _get_download_response(
     cookies_file: str,
 ) -> tuple[requests.Response, str]:
     url_origin = url
-    export_url: str | None = None
+    export_url: str | None = url if is_direct_export else None
     while True:
         responses.close()
         res = _get_response_with_retries(
@@ -491,24 +511,32 @@ def _get_download_response(
         if "Content-Disposition" in res.headers:
             return res, url
 
-        try:
-            contents = res.text
-        except (
-            requests.exceptions.ConnectionError,
-            requests.exceptions.Timeout,
-            requests.exceptions.ChunkedEncodingError,
-        ) as error:
-            responses.close()
-            _wait_for_retry(retry=retry, error=error)
-            continue
         if (
-            url == url_origin
-            and not res.ok
-            and not (_has_gdrive_error_message := "uc-error-subcaption" in contents)
+            export_url is not None
+            and res.url is not None
+            and _is_google_page_url(url=res.url)
         ):
-            url = f"https://drive.google.com/open?id={gdrive_file_id}"
-            continue
-        page = _parse_confirmation_page(contents=contents)
+            page = _ConfirmationPage(download_url=None, google_error=None)
+        else:
+            try:
+                contents = res.text
+            except (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError,
+            ) as error:
+                responses.close()
+                _wait_for_retry(retry=retry, error=error)
+                continue
+            if (
+                export_url is None
+                and url == url_origin
+                and not res.ok
+                and not (_has_gdrive_error_message := "uc-error-subcaption" in contents)
+            ):
+                url = f"https://drive.google.com/open?id={gdrive_file_id}"
+                continue
+            page = _parse_confirmation_page(contents=contents)
         if page.download_url is not None:
             url = page.download_url
             continue
@@ -987,10 +1015,16 @@ def download(
         responses = stack.enter_context(contextlib.ExitStack())
 
         gdrive_file_id, is_gdrive_download_link = parse_url(url=url)
+        direct_export_file_id = (
+            None if gdrive_file_id else _parse_google_export_file_id(url=url)
+        )
 
         if gdrive_file_id:
             url = f"https://drive.google.com/uc?id={gdrive_file_id}"
             url_origin = url
+            is_gdrive_download_link = True
+        elif direct_export_file_id:
+            gdrive_file_id = direct_export_file_id
             is_gdrive_download_link = True
 
         res, url = _get_download_response(
@@ -998,6 +1032,7 @@ def download(
             responses=responses,
             url=url,
             gdrive_file_id=gdrive_file_id,
+            is_direct_export=direct_export_file_id is not None,
             format=format,
             verify=verify,
             timeout=timeout,
