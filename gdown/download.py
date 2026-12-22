@@ -8,9 +8,9 @@ import os
 import os.path as osp
 import random
 import re
+import secrets
 import shutil
 import sys
-import tempfile
 import textwrap
 import threading
 import time
@@ -559,7 +559,7 @@ def _partial_file_prefix(*, output: str, suffix: str) -> str:
 
 
 def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
-    # NamedTemporaryFile names are prefix + 8 random characters + suffix, so the
+    # Partial file names are prefix + 8 random characters + suffix, so the
     # length tells this output's partial files from those of a longer name that
     # shares the prefix (e.g. "report" and "report2").
     suffix = ".gdown.part"
@@ -582,16 +582,19 @@ def _prepare_partial_file(*, output: str, resume: bool) -> tuple[str, bool]:
             lines.append("Please remove them except one to resume downloading.")
             raise DownloadError("\n".join(lines))
         return existing_tmp_files[0], True
-    # Close the temporary file before reopening it for Windows compatibility (#153).
-    tmp_file_obj = tempfile.NamedTemporaryFile(
-        suffix=suffix,
-        prefix=prefix,
-        dir=osp.dirname(output),
-        delete=False,
-    )
-    tmp_file = tmp_file_obj.name
-    tmp_file_obj.close()
-    return tmp_file, False
+    # The finished download keeps this file's mode. tempfile would force 0600, so
+    # create the file here and let the kernel apply the umask to 0666.
+    while True:
+        tmp_file = osp.abspath(
+            osp.join(dirname, prefix + secrets.token_urlsafe(6) + suffix)
+        )
+        try:
+            fd = os.open(tmp_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode=0o666)
+        except FileExistsError:
+            continue
+        # Close the file before reopening it for Windows compatibility (#153).
+        os.close(fd)
+        return tmp_file, False
 
 
 def _numbered_paths(*, path: str) -> Iterator[str]:
