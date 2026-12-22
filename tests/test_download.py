@@ -749,6 +749,136 @@ def test_download_exports_google_sheet_when_uc_fails(
 
 
 @pytest.mark.parametrize(
+    ("page_url", "status", "text", "expected_message"),
+    [
+        pytest.param(
+            "https://docs.google.com/presentation/d/slides-id/edit",
+            HTTPStatus.OK,
+            "",
+            "Failed to export the file:",
+            id="editor",
+        ),
+        pytest.param(
+            "https://accounts.google.com/v3/signin/identifier",
+            HTTPStatus.OK,
+            "",
+            "Failed to export the file:",
+            id="sign-in",
+        ),
+        pytest.param(
+            "https://docs.google.com/presentation/d/slides-id/export?format=pdf",
+            HTTPStatus.NOT_FOUND,
+            "<html>not found</html>",
+            "Google answered HTTP 404",
+            id="not-found",
+        ),
+        pytest.param(
+            "https://docs.google.com/presentation/d/slides-id/export?format=pdf",
+            HTTPStatus.OK,
+            '<p class="uc-error-subcaption">Too many users</p>',
+            "Too many users",
+            id="google-error",
+        ),
+    ],
+)
+def test_download_rejects_direct_export_without_disposition(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    page_url: str,
+    status: HTTPStatus,
+    text: str,
+    expected_message: str,
+) -> None:
+    export_url = "https://docs.google.com/presentation/d/slides-id/export?format=pdf"
+    page = build_response(
+        headers={"Content-Type": "text/html; charset=utf-8"}, chunks=[b"<html>"]
+    )
+    page.status_code = status
+    page.ok = status < HTTPStatus.BAD_REQUEST
+    page.url = page_url
+    page.text = text
+    session = _mock_session_requesting_each_url_once(
+        monkeypatch=monkeypatch, responses={export_url: page}
+    )
+    output = tmp_path / "deck.pdf"
+
+    with pytest.raises(FileURLRetrievalError, match=expected_message):
+        download(url=export_url, output=str(output), quiet=True, use_cookies=False)
+
+    assert not output.exists()
+    session.get.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("export_url", "filename"),
+    [
+        (
+            "https://docs.google.com/spreadsheets/d/sheet-id/export?format=csv&gid=0",
+            "sheet.csv",
+        ),
+        (
+            "https://docs.google.com/presentation/u/0/d/slides-id/export?format=pdf",
+            "deck.pdf",
+        ),
+    ],
+)
+def test_download_direct_export_uses_disposition_and_preserves_query(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    export_url: str,
+    filename: str,
+) -> None:
+    response = build_response(
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        chunks=[b"exported"],
+    )
+    response.url = export_url
+    session = _mock_session_requesting_each_url_once(
+        monkeypatch=monkeypatch, responses={export_url: response}
+    )
+
+    output = download(
+        url=export_url,
+        output=str(tmp_path) + os.sep,
+        quiet=True,
+        use_cookies=False,
+    )
+
+    assert output == str(tmp_path / filename)
+    assert (tmp_path / filename).read_bytes() == b"exported"
+    assert session.get.call_args_list[0].args[0] == export_url
+
+
+def test_download_direct_export_rejects_retry_without_attachment(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules["gdown.download"].time, "sleep", lambda _: None)
+    export_url = "https://docs.google.com/presentation/d/slides-id/export?format=pdf"
+    dropped = build_response(
+        headers={"Content-Disposition": 'attachment; filename="deck.pdf"'},
+        chunks=[],
+    )
+    dropped.iter_content.side_effect = requests.exceptions.ConnectionError()
+    page = build_response(
+        headers={"Content-Type": "text/html; charset=utf-8"}, chunks=[b"<html>"]
+    )
+    responses = iter([dropped, page])
+    session = _mock_drive_session(monkeypatch=monkeypatch, responses={})
+    session.get.side_effect = lambda _url, **_kwargs: next(responses)
+    output = tmp_path / "deck.pdf"
+    output.write_bytes(b"old")
+
+    with pytest.raises(DownloadError, match="retry"):
+        download(
+            url=export_url, output=str(output), quiet=True, use_cookies=False, retries=1
+        )
+
+    assert output.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize(
     ("caption", "message"),
     [
         ("Too&amp;many <b>users</b>", "Too&many users"),
