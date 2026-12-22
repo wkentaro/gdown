@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## 7.0.1 - 2026-12-22
+
+### Security
+
+- Keep `cached_download` cache files inside the cache directory on Windows when the URL contains a backslash ([GHSA-xfj4-472c-h7rp](https://github.com/wkentaro/gdown/security/advisories/GHSA-xfj4-472c-h7rp)). ([#590](https://github.com/wkentaro/gdown/pull/590))
+
 ## 7.0.0 - 2026-12-17
 
 ### Changed
