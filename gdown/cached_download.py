@@ -93,6 +93,8 @@ def cached_download(
             .replace("=", "-EQUAL-")
             .replace("?", "-QUESTION-")
         )
+        if osp.basename(path) != path or path in ("", ".", ".."):
+            path = hashlib.sha256(url.encode()).hexdigest()
         path = osp.join(cache_root, path)
 
     # check existence
