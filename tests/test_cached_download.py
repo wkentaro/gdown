@@ -1,7 +1,9 @@
 import errno
 import hashlib
 import http.server
+import ntpath
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -281,3 +283,32 @@ def test_import_does_not_create_cache(*, tmp_path: Path) -> None:
         check=True,
     )
     assert not (tmp_path / ".cache").exists()
+
+
+@pytest.mark.parametrize("url", [r"https://example.com/file#foo\bar", "", ".", ".."])
+def test_cached_download_uses_one_windows_filename(
+    *, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    module = sys.modules["gdown.cached_download"]
+    windows = unittest.mock.Mock(wraps=ntpath)
+    windows.exists.return_value = True
+    monkeypatch.setattr(module, "osp", windows)
+    monkeypatch.setattr(module, "cache_root", r"C:\cache")
+
+    path = gdown.cached_download(url=url, quiet=True)
+    parent, name = ntpath.split(path)
+    assert parent == r"C:\cache"
+    assert name not in ("", ".", "..")
+
+
+def test_cached_download_reuses_posix_backslash_key(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = sys.modules["gdown.cached_download"]
+    posix = unittest.mock.Mock(wraps=posixpath)
+    posix.exists.return_value = True
+    monkeypatch.setattr(module, "osp", posix)
+    monkeypatch.setattr(module, "cache_root", "/cache")
+
+    path = gdown.cached_download(url=r"https://example.com/a\b", quiet=True)
+    assert path == r"/cache/https-COLON--SLASH--SLASH-example.com-SLASH-a\b"
