@@ -705,6 +705,90 @@ def test_download_rejects_drive_retry_without_attachment(
     assert output.read_bytes() == b"old"
 
 
+def test_download_restarts_export_when_retry_returns_full_body(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys.modules["gdown.download"].time, "sleep", lambda _: None)
+    export_url = (
+        "https://docs.google.com/presentation/d/"
+        "13AhW1Z1GYGaiTpJ0Pr2TTXoQivb6jx-a/export?format=pdf"
+    )
+    dropped = build_response(
+        headers={
+            "Content-Disposition": 'attachment; filename="deck.pdf"',
+            "Content-Length": "10",
+        },
+        chunks=[],
+    )
+
+    def dropped_chunks() -> object:
+        yield b"12345"
+        raise requests.exceptions.ChunkedEncodingError("dropped")
+
+    dropped.iter_content.side_effect = lambda **_kwargs: dropped_chunks()
+    full = build_response(
+        headers={
+            "Content-Disposition": 'attachment; filename="deck.pdf"',
+            "Content-Length": "10",
+        },
+        chunks=[b"1234567890"],
+    )
+    session = _mock_drive_session(monkeypatch=monkeypatch, responses={})
+    session.get.side_effect = [dropped, full]
+    hasher = hashlib.sha256()
+
+    output = download(
+        url=export_url,
+        output=str(tmp_path / "deck.pdf"),
+        quiet=True,
+        use_cookies=False,
+        retries=1,
+        hasher=hasher,
+    )
+
+    assert (tmp_path / "deck.pdf").read_bytes() == b"1234567890"
+    assert output == str(tmp_path / "deck.pdf")
+    assert session.get.call_args_list[1].kwargs["headers"] == {"Range": "bytes=5-"}
+    assert hasher.hexdigest() == hashlib.sha256(b"1234567890").hexdigest()
+
+
+def test_download_keeps_range_validation_for_non_export_retry(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys.modules["gdown.download"].time, "sleep", lambda _: None)
+    dropped = build_response(
+        headers={"Content-Length": "10"},
+        chunks=[],
+    )
+
+    def dropped_chunks() -> object:
+        yield b"12345"
+        raise requests.exceptions.ChunkedEncodingError("dropped")
+
+    dropped.iter_content.side_effect = lambda **_kwargs: dropped_chunks()
+    full = build_response(headers={"Content-Length": "10"}, chunks=[b"1234567890"])
+    session = unittest.mock.Mock()
+    session.headers = {}
+    session.get.side_effect = [dropped, full]
+    monkeypatch.setattr(
+        sys.modules["gdown.download"],
+        "_get_session",
+        lambda **_kwargs: (session, "cookies.txt"),
+    )
+
+    with pytest.raises(DownloadError, match="did not honor the requested byte range"):
+        download(
+            url="https://example.com/file",
+            output=str(tmp_path / "output"),
+            quiet=True,
+            retries=1,
+        )
+
+
 @pytest.mark.parametrize("uc_headers", [None, {}])
 @pytest.mark.parametrize(
     "uc_status",
