@@ -200,12 +200,18 @@ def download_folder(
         output = os.getcwd() + osp.sep
     if output.endswith(tuple(sep for sep in (osp.sep, osp.altsep) if sep)):
         root_dir = osp.join(output, gdrive_file.name)
-        if not (skip_download or resume or clobber) and osp.lexists(root_dir):
-            raise DownloadError(
+        if not (skip_download or resume or clobber):
+            refusal = DownloadError(
                 f"{root_dir} already exists. Pass resume (--continue on the "
                 "command line) to resume into it, or clobber (--clobber) to "
                 "replace its files."
             )
+            if osp.lexists(root_dir):
+                raise refusal
+            try:
+                os.makedirs(root_dir)
+            except FileExistsError as e:
+                raise refusal from e
     else:
         root_dir = output
     if not skip_download and not osp.exists(root_dir):

@@ -720,6 +720,48 @@ def test_download_folder_refuses_existing_server_named_root(
     assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == b"local"
 
 
+def test_download_folder_refuses_server_named_root_created_after_the_check(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _make_folder_root(name="papers", child_names=["paper.txt"])
+    paper = tmp_path / "papers" / "paper.txt"
+    real_lexists = osp.lexists
+
+    def lexists(path: str) -> bool:
+        exists = real_lexists(path)
+        if path == str(paper.parent) and not exists:
+            # Another process creates the destination right after the check.
+            paper.parent.mkdir()
+            paper.write_bytes(b"local")
+        return exists
+
+    monkeypatch.setattr(osp, "lexists", lexists)
+
+    with (
+        unittest.mock.patch.object(
+            sys.modules["gdown.download_folder"],
+            "_download_and_parse_google_drive_link",
+            return_value=root,
+        ),
+        unittest.mock.patch(
+            "requests.sessions.Session.get",
+            return_value=build_response(
+                headers={"Content-Disposition": 'attachment; filename="paper.txt"'},
+                chunks=[b"remote"],
+            ),
+        ),
+        pytest.raises(DownloadError, match="already exists"),
+    ):
+        download_folder(
+            id="root_id",
+            output=str(tmp_path) + osp.sep,
+            quiet=True,
+            use_cookies=False,
+        )
+
+    assert paper.read_bytes() == b"local"
+
+
 @pytest.mark.parametrize(
     ("output", "resume", "clobber", "content"),
     [
