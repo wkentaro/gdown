@@ -185,7 +185,7 @@ def _format_hash(*, hasher: hashlib._Hash) -> str:
 
 
 def _assert_hash(*, hash_actual: str, hash: str) -> None:
-    if hash_actual != hash:
+    if hash_actual != hash.lower():
         raise AssertionError(
             f"File hash doesn't match:\nactual: {hash_actual}\nexpected: {hash}"
         )

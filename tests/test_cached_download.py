@@ -16,6 +16,8 @@ import pytest
 
 import gdown
 
+from .conftest import build_response
+
 
 def _cached_download(*, hash: str) -> None:
     url = "https://drive.google.com/uc?id=0B9P1L--7Wd2vU3VUVlFnbTgtS2c"
@@ -274,6 +276,32 @@ def test_cached_download_hashes_the_stream_without_rereading_the_file(
             assert not path.exists()
     finally:
         server.server_close()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_cached_download_accepts_an_uppercase_hex_digest(
+    *, tmp_path: Path, existing: bool
+) -> None:
+    path = tmp_path / "file"
+    if existing:
+        path.write_bytes(b"hello")
+
+    # SHA-256 of b"hello" as PowerShell's Get-FileHash prints it.
+    digest = "2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824"
+    with unittest.mock.patch(
+        "requests.sessions.Session.get",
+        return_value=build_response(headers={}, chunks=[b"hello"]),
+    ) as get:
+        gdown.cached_download(
+            url="https://example.com/file",
+            path=str(path),
+            quiet=True,
+            hash=f"sha256:{digest}",
+            use_cookies=False,
+        )
+
+    assert get.call_count == (0 if existing else 1)
+    assert path.read_bytes() == b"hello"
 
 
 def test_import_does_not_create_cache(*, tmp_path: Path) -> None:
