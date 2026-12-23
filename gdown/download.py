@@ -209,17 +209,22 @@ def _load_cookies(*, cookies_file: str) -> MozillaCookieJar:
 
 
 def _save_cookies(*, cookies: Iterable[Cookie], cookies_file: str) -> None:
-    cookies_file = osp.expanduser(cookies_file)
-    cookie_jar = MozillaCookieJar(cookies_file)
+    # Resolved so that a symlinked cookies file is updated, not replaced.
+    cookies_file = osp.realpath(osp.expanduser(cookies_file))
+    cookie_jar = MozillaCookieJar()
     for cookie in cookies:
         cookie_jar.set_cookie(cookie)
-    os.makedirs(osp.dirname(cookies_file) or ".", exist_ok=True)
-    # The file can hold a signed-in Google session, so make it owner-only
-    # before any byte is written. The directory is left alone: for a bare
-    # filename it is the working directory.
-    os.close(os.open(cookies_file, flags=os.O_WRONLY | os.O_CREAT, mode=0o600))
-    os.chmod(cookies_file, 0o600)
-    cookie_jar.save(ignore_discard=True)
+    cookies_dir = osp.dirname(cookies_file)
+    os.makedirs(cookies_dir, exist_ok=True)
+    # Another gdown run may load the file at any moment and would overwrite one
+    # it cannot parse, so publish a complete file in a single step.
+    with tempfile.TemporaryDirectory(dir=cookies_dir) as temp_dir:
+        temp_file = osp.join(temp_dir, "cookies.txt")
+        # The file can hold a signed-in Google session, so make it owner-only
+        # before any byte is written.
+        os.close(os.open(temp_file, flags=os.O_WRONLY | os.O_CREAT, mode=0o600))
+        cookie_jar.save(filename=temp_file, ignore_discard=True)
+        os.replace(temp_file, cookies_file)
 
 
 class _CookieExtractionLogger(_YDLLogger):

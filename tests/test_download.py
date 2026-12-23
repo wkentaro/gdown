@@ -1398,6 +1398,85 @@ def test_load_cookies_replaces_unreadable_file(*, tmp_path: Path) -> None:
     assert len(jar) == 0
 
 
+def test_save_cookies_never_exposes_incomplete_file(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cookies_file = str(tmp_path / "cookies.txt")
+    _save_cookies(
+        cookies=[build_google_cookie(name="SID", value="old")],
+        cookies_file=cookies_file,
+    )
+    observed: list[str | None] = []
+    real_save = http.cookiejar.MozillaCookieJar.save
+
+    def save(
+        self: http.cookiejar.MozillaCookieJar,
+        filename: str | None = None,
+        **kwargs: bool,
+    ) -> None:
+        # Interleave another gdown run right after the writer opens its file.
+        open(filename or cookies_file, "w").close()
+        observed.extend(c.value for c in _load_cookies(cookies_file=cookies_file))
+        real_save(self, filename, **kwargs)
+
+    monkeypatch.setattr(http.cookiejar.MozillaCookieJar, "save", save)
+
+    _save_cookies(
+        cookies=[build_google_cookie(name="SID", value="new")],
+        cookies_file=cookies_file,
+    )
+
+    assert observed == ["old"]
+    assert [c.value for c in _load_cookies(cookies_file=cookies_file)] == ["new"]
+
+
+def test_save_cookies_failure_preserves_existing_file(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cookies_file = tmp_path / "cookies.txt"
+    _save_cookies(
+        cookies=[build_google_cookie(name="SID", value="old")],
+        cookies_file=str(cookies_file),
+    )
+    original = cookies_file.read_bytes()
+
+    def save(
+        _self: http.cookiejar.MozillaCookieJar,
+        filename: str | None = None,
+        **_kwargs: bool,
+    ) -> None:
+        Path(filename or cookies_file).write_bytes(b"partial")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(http.cookiejar.MozillaCookieJar, "save", save)
+
+    with pytest.raises(OSError, match="No space left on device"):
+        _save_cookies(
+            cookies=[build_google_cookie(name="SID", value="new")],
+            cookies_file=str(cookies_file),
+        )
+
+    assert cookies_file.read_bytes() == original
+    # A leftover temporary file could hold a signed-in session.
+    assert list(tmp_path.iterdir()) == [cookies_file]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+def test_save_cookies_writes_through_symlink(*, tmp_path: Path) -> None:
+    target = tmp_path / "real" / "cookies.txt"
+    target.parent.mkdir()
+    link = tmp_path / "cookies.txt"
+    link.symlink_to(target)
+
+    _save_cookies(
+        cookies=[build_google_cookie(name="SID", value="saved")],
+        cookies_file=str(link),
+    )
+
+    assert link.is_symlink()
+    assert [c.value for c in _load_cookies(cookies_file=str(target))] == ["saved"]
+
+
 def test_download_warns_when_cookies_cannot_be_saved(*, tmp_path: Path) -> None:
     mock_response = unittest.mock.Mock()
     mock_response.status_code = 200
