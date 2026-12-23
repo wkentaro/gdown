@@ -12,7 +12,7 @@ def _parse_google_drive_folder_id(*, url: str) -> str | None:
     if not is_google_drive_url(url=url):
         return None
 
-    match = re.match(r"^/drive/folders/([-\w]{25,})(?:/|$)", parsed.path)
+    match = re.match(r"^/drive(?:/u/[0-9]+)?/folders/([-\w]{25,})(?:/|$)", parsed.path)
     return match.group(1) if match else None
 
 
