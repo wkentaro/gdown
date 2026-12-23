@@ -19,6 +19,18 @@ def test_parse_google_drive_folder_id() -> None:
     )
     assert (
         _parse_google_drive_folder_id(
+            url=f"https://drive.google.com/drive/u/0/folders/{folder_id}"
+        )
+        == folder_id
+    )
+    assert (
+        _parse_google_drive_folder_id(
+            url=f"https://drive.google.com/drive/u/1/folders/{folder_id}?usp=sharing"
+        )
+        == folder_id
+    )
+    assert (
+        _parse_google_drive_folder_id(
             url=f"https://drive.google.com/file/d/{folder_id}/view"
         )
         is None
