@@ -1388,6 +1388,41 @@ def test_load_cookies_keeps_extension_exported_session_cookies(
     assert next(iter(jar)).expires is None
 
 
+def test_save_cookies_replaces_the_file_atomically(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cookies_file = tmp_path / "cookies.txt"
+    _save_cookies(
+        cookies=[build_google_cookie(name="SID", value="old")],
+        cookies_file=str(cookies_file),
+    )
+    inode_before = os.stat(cookies_file).st_ino
+
+    saved_to: list[str | None] = []
+    real_save = http.cookiejar.MozillaCookieJar.save
+
+    def spy(self: http.cookiejar.MozillaCookieJar, **kwargs: bool) -> None:
+        saved_to.append(self.filename)
+        real_save(self, **kwargs)
+
+    monkeypatch.setattr(http.cookiejar.MozillaCookieJar, "save", spy)
+    _save_cookies(
+        cookies=[build_google_cookie(name="SID", value="new")],
+        cookies_file=str(cookies_file),
+    )
+
+    # The jar is written to a temp file in the same directory and moved
+    # over cookies.txt, so a concurrent reader never sees it truncated (#577).
+    assert saved_to != [str(cookies_file)]
+    assert os.stat(cookies_file).st_ino != inode_before
+    assert {
+        (c.name, c.value) for c in _load_cookies(cookies_file=str(cookies_file))
+    } == {("SID", "new")}
+    if os.name != "nt":
+        assert oct(os.stat(cookies_file).st_mode & 0o777) == "0o600"
+    assert [p.name for p in tmp_path.iterdir()] == ["cookies.txt"]
+
+
 def test_load_cookies_replaces_unreadable_file(*, tmp_path: Path) -> None:
     cookies_file = tmp_path / "cookies.txt"
     cookies_file.write_bytes(b"\x80not a cookies file")
