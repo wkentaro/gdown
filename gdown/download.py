@@ -380,6 +380,16 @@ def _get_response_with_retries(
     _raise_retries_exhausted(error=last_error, retries=retry.retries)
 
 
+def _is_google_export_url(*, url: str | None) -> bool:
+    if not url:
+        return False
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    if host != "docs.google.com" and not host.endswith("googleusercontent.com"):
+        return False
+    return "export" in parsed.path.split("/")
+
+
 def _validate_resumed_response(
     *, response: requests.Response, offset: int, expected_total: int | None
 ) -> int:
@@ -656,6 +666,8 @@ def _iter_response_chunks(
     flush: Callable[[], None],
     pbar: tqdm.tqdm | None,
     require_disposition: bool,
+    is_export: bool = False,
+    restart: Callable[[], None] | None = None,
 ) -> Iterator[tuple[bytes, int | None]]:
     downloaded = 0
     reconnect = start_size != 0
@@ -685,7 +697,32 @@ def _iter_response_chunks(
                 headers=headers,
             )
             responses.callback(res.close)
-            if offset:
+            if (
+                offset
+                and is_export
+                and start_size == 0
+                and restart is not None
+                and res.status_code == HTTPStatus.OK
+                and "Content-Range" not in res.headers
+            ):
+                # Google exports answer a Range request with the whole file
+                # instead of a partial response, so the retry starts over
+                # from byte zero rather than appending the full body to the
+                # bytes already received.
+                if require_disposition and "Content-Disposition" not in res.headers:
+                    raise DownloadError(
+                        "Server answered the retry with a page instead of the file; "
+                        "nothing was written."
+                    )
+                res.raise_for_status()
+                restart()
+                downloaded = 0
+                offset = start_size
+                expected_total = None
+                validator = res.headers.get("ETag")
+                if validator is None or validator.startswith("W/"):
+                    validator = res.headers.get("Last-Modified")
+            elif offset:
                 range_size = _validate_resumed_response(
                     response=res, offset=offset, expected_total=expected_total
                 )
@@ -776,6 +813,7 @@ def _write_response(
     hasher: "hashlib._Hash | None",
     stack: contextlib.ExitStack,
     require_disposition: bool,
+    is_export: bool = False,
 ) -> None:
     pbar = None
     if not quiet:
@@ -788,6 +826,17 @@ def _write_response(
         stack.callback(pbar.close)
     t_start = time.time()
     downloaded = 0
+
+    def restart() -> None:
+        nonlocal downloaded, t_start
+        f.seek(start_size)
+        f.truncate()
+        downloaded = 0
+        t_start = time.time()
+        if pbar is not None:
+            pbar.n = start_size
+            pbar.refresh()
+
     for chunk, total in _iter_response_chunks(
         sess=sess,
         res=res,
@@ -802,6 +851,8 @@ def _write_response(
         flush=f.flush,
         pbar=pbar,
         require_disposition=require_disposition,
+        is_export=is_export,
+        restart=restart,
     ):
         _check_cancelled(cancel=retry.cancel)
         f.write(chunk)
@@ -1088,6 +1139,14 @@ def download(
             with open(tmp_file, "rb") as resumed:
                 for block in iter(lambda: resumed.read(CHUNK_SIZE), b""):
                     hasher.update(block)
+        is_export = _is_google_export_url(url=url) or _is_google_export_url(url=res.url)
+        # An export retry can restart the transfer from byte zero, which
+        # would leave a hasher fed during the first attempt holding bytes
+        # that are no longer in the file. Feed it from the finished file
+        # instead when a restart is possible.
+        deferred_hasher = (
+            hasher if is_export and retries and tmp_file is not None else None
+        )
         _write_response(
             sess=sess,
             res=res,
@@ -1103,10 +1162,18 @@ def download(
             quiet=quiet,
             speed=speed,
             progress=progress,
-            hasher=hasher,
+            hasher=None if deferred_hasher is not None else hasher,
             stack=stack,
             require_disposition=bool(gdrive_file_id),
+            is_export=is_export,
         )
+        if deferred_hasher is not None:
+            assert tmp_file is not None
+            f.flush()
+            with open(tmp_file, "rb") as finished:
+                finished.seek(start_size)
+                for block in iter(lambda: finished.read(CHUNK_SIZE), b""):
+                    deferred_hasher.update(block)
 
     _check_cancelled(cancel=cancel)
     if tmp_file is not None:
