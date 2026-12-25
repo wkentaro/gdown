@@ -416,6 +416,11 @@ _GOOGLE_EXPORT_DEFAULT_FORMATS: Final = {
 }
 
 
+def _is_google_export_url(*, url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    return parsed.hostname == "docs.google.com" and "export" in parsed.path.split("/")
+
+
 def _google_export_url(*, kind: str, file_id: str, format: str | None) -> str:
     if format is None:
         format = _GOOGLE_EXPORT_DEFAULT_FORMATS[kind]
@@ -450,6 +455,17 @@ def _get_download_response(
         responses.callback(res.close)
 
         if not gdrive_file_id:
+            if _is_google_export_url(url=url) and (
+                "Content-Disposition" not in res.headers
+            ):
+                # #571: an export URL can answer with the editor or a
+                # sign-in page, which must not be saved as the file.
+                raise FileURLRetrievalError(
+                    f"Failed to retrieve file url:\n\n\t{url}\n\n"
+                    "The server answered with a page instead of the file. "
+                    "The file may not be shared with "
+                    "'Anyone with the link'."
+                )
             return res, url
 
         if export_url is not None:
