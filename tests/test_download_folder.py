@@ -750,6 +750,53 @@ def test_download_folder_merges_into_existing_root_when_asked(
     assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == content
 
 
+def test_download_folder_refuses_root_created_after_existence_check(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regression test for #579: another process creates the Drive-named
+    # root after the existence check; the download must refuse, not merge.
+    root = _make_folder_root(name="papers", child_names=["paper.txt"])
+    root_dir = tmp_path / "papers"
+    real_lexists = osp.lexists
+
+    def racing_lexists(path: str) -> bool:
+        result = real_lexists(path)
+        if osp.abspath(path) == osp.abspath(str(root_dir)) and not result:
+            root_dir.mkdir()
+            (root_dir / "paper.txt").write_bytes(b"local")
+        return result
+
+    def fake_download(*, output: str, **_kwargs: object) -> str:
+        Path(output).write_bytes(b"remote")
+        return output
+
+    monkeypatch.chdir(tmp_path)
+    with (
+        unittest.mock.patch.object(
+            sys.modules["gdown.download_folder"],
+            "_download_and_parse_google_drive_link",
+            return_value=root,
+        ),
+        unittest.mock.patch.object(
+            sys.modules["gdown.download_folder"], "download", side_effect=fake_download
+        ),
+        unittest.mock.patch.object(
+            sys.modules["gdown.download_folder"].osp,
+            "lexists",
+            side_effect=racing_lexists,
+        ),
+        pytest.raises(DownloadError, match="already exists"),
+    ):
+        download_folder(
+            id="root_id",
+            output=str(tmp_path) + osp.sep,
+            quiet=True,
+            use_cookies=False,
+        )
+
+    assert (root_dir / "paper.txt").read_bytes() == b"local"
+
+
 def test_download_folder_lists_existing_server_named_root(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
