@@ -110,6 +110,10 @@ name. If a file or directory of that name already exists, even an empty one,
 gdown refuses to download; pass `--continue` to resume into it or `--clobber`
 to replace its files.
 
+With `-O` naming an existing directory, the folder is downloaded into it. A
+file whose name is already there is kept and the download is saved as
+`NAME.1`, `NAME.2`, and so on, unless `--continue` or `--clobber` is passed.
+
 #### Google Docs, Sheets, Slides
 
 ```bash
@@ -213,6 +217,10 @@ gdown.download_folder(url=url)
 # Download a folder by ID
 gdown.download_folder(id="15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl")
 ```
+
+`gdown.extractall` extracts a downloaded `.zip` or `.tar*` archive. It refuses
+to extract over a path that already exists, so an archive cannot replace
+something like `.bashrc`; pass `clobber=True` to let it replace them.
 
 ## FAQ
 

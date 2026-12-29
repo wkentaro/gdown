@@ -202,3 +202,109 @@ def test_to_none_defaults_to_archive_parent(*, tmp_path: Path) -> None:
 
     assert os.path.exists(os.path.join(str(tmp_path), "hello.txt"))
     assert result == [os.path.join(str(tmp_path), "hello.txt")]
+
+
+def test_zip_refuses_to_replace_existing_file(
+    *, tmp_path: Path, _tmp_extract_dir: str
+) -> None:
+    existing = Path(_tmp_extract_dir) / "hello.txt"
+    existing.write_bytes(b"local")
+    zip_path = str(tmp_path / "archive.zip")
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("hello.txt", "remote")
+        zf.writestr("added.txt", "added")
+
+    with pytest.raises(FileExistsError, match="hello.txt"):
+        extractall(path=zip_path, to=_tmp_extract_dir)
+
+    assert existing.read_bytes() == b"local"
+    # Nothing is extracted, so the archive cannot half-replace the directory.
+    assert not (Path(_tmp_extract_dir) / "added.txt").exists()
+
+
+def test_tar_refuses_to_replace_existing_file(
+    *, tmp_path: Path, _tmp_extract_dir: str
+) -> None:
+    existing = Path(_tmp_extract_dir) / "subdir" / "nested.txt"
+    existing.parent.mkdir()
+    existing.write_bytes(b"local")
+    tar_path = str(tmp_path / "archive.tar")
+    with tarfile.open(name=tar_path, mode="w") as tf:
+        data = b"remote"
+        info = tarfile.TarInfo(name="subdir/nested.txt")
+        info.size = len(data)
+        tf.addfile(tarinfo=info, fileobj=io.BytesIO(data))
+
+    with pytest.raises(FileExistsError, match="nested.txt"):
+        extractall(path=tar_path, to=_tmp_extract_dir)
+
+    assert existing.read_bytes() == b"local"
+
+
+@pytest.mark.parametrize("suffix", [".zip", ".tar"])
+def test_clobber_replaces_existing_file(
+    *, suffix: str, tmp_path: Path, _tmp_extract_dir: str
+) -> None:
+    (Path(_tmp_extract_dir) / "hello.txt").write_bytes(b"local")
+    archive_path = str(tmp_path / f"archive{suffix}")
+    if suffix == ".zip":
+        with zipfile.ZipFile(archive_path, "w") as zf:
+            zf.writestr("hello.txt", "remote")
+    else:
+        with tarfile.open(name=archive_path, mode="w") as tf:
+            data = b"remote"
+            info = tarfile.TarInfo(name="hello.txt")
+            info.size = len(data)
+            tf.addfile(tarinfo=info, fileobj=io.BytesIO(data))
+
+    extractall(path=archive_path, to=_tmp_extract_dir, clobber=True)
+
+    assert (Path(_tmp_extract_dir) / "hello.txt").read_bytes() == b"remote"
+
+
+def test_zip_reuses_existing_directory_member(
+    *, tmp_path: Path, _tmp_extract_dir: str
+) -> None:
+    (Path(_tmp_extract_dir) / "subdir").mkdir()
+    zip_path = str(tmp_path / "archive.zip")
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("subdir/", "")
+        zf.writestr("subdir/nested.txt", "nested")
+
+    extractall(path=zip_path, to=_tmp_extract_dir)
+
+    assert (Path(_tmp_extract_dir) / "subdir" / "nested.txt").read_bytes() == b"nested"
+
+
+def test_tar_reuses_existing_directory_member(
+    *, tmp_path: Path, _tmp_extract_dir: str
+) -> None:
+    (Path(_tmp_extract_dir) / "subdir").mkdir()
+    tar_path = str(tmp_path / "archive.tar")
+    with tarfile.open(name=tar_path, mode="w") as tf:
+        directory = tarfile.TarInfo(name="subdir")
+        directory.type = tarfile.DIRTYPE
+        tf.addfile(tarinfo=directory)
+        data = b"nested"
+        info = tarfile.TarInfo(name="subdir/nested.txt")
+        info.size = len(data)
+        tf.addfile(tarinfo=info, fileobj=io.BytesIO(data))
+
+    extractall(path=tar_path, to=_tmp_extract_dir)
+
+    assert (Path(_tmp_extract_dir) / "subdir" / "nested.txt").read_bytes() == b"nested"
+
+
+def test_zip_refuses_file_member_over_existing_directory(
+    *, tmp_path: Path, _tmp_extract_dir: str
+) -> None:
+    existing = Path(_tmp_extract_dir) / "hello.txt"
+    existing.mkdir()
+    zip_path = str(tmp_path / "archive.zip")
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("hello.txt", "remote")
+
+    with pytest.raises(FileExistsError, match="hello.txt"):
+        extractall(path=zip_path, to=_tmp_extract_dir)
+
+    assert existing.is_dir()
