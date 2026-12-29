@@ -411,7 +411,7 @@ def test_download_folder_lists_and_writes_nested_file(
     assert export_path.read_bytes() == b"export"
 
 
-def test_download_folder_reuses_google_native_export_filename(
+def test_download_folder_keeps_both_when_google_native_export_name_is_taken(
     *, tmp_path: Path
 ) -> None:
     root = _make_folder_root(name="folder", child_names=["report.v2"])
@@ -437,9 +437,15 @@ def test_download_folder_reuses_google_native_export_filename(
         )
 
     export_path = tmp_path / "report.v2.pptx"
-    assert first_files == repeated_files == [str(export_path)]
+    repeated_path = tmp_path / "report.v2.pptx.1"
+    assert first_files == [str(export_path)]
+    assert repeated_files == [str(repeated_path)]
     assert export_path.read_bytes() == b"export"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["report.v2.pptx"]
+    assert repeated_path.read_bytes() == b"export"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "report.v2.pptx",
+        "report.v2.pptx.1",
+    ]
 
 
 def test_download_folder_resumes_google_native_export_filename(
@@ -725,7 +731,8 @@ def test_download_folder_refuses_existing_server_named_root(
     [
         (None, True, False, b"local"),
         (None, False, True, b"remote"),
-        (".ssh", False, False, b"remote"),
+        (".ssh", True, False, b"local"),
+        (".ssh", False, True, b"remote"),
     ],
 )
 def test_download_folder_merges_into_existing_root_when_asked(
@@ -748,6 +755,49 @@ def test_download_folder_merges_into_existing_root_when_asked(
     assert isinstance(file, str)
     assert Path(file).read_bytes() == content
     assert (tmp_path / ".ssh" / "authorized_keys").read_bytes() == content
+
+
+def test_download_folder_numbers_a_taken_name_in_an_output_directory(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _make_folder_root(name=".ssh", child_names=["authorized_keys", "config"])
+    keys_path = tmp_path / ".ssh" / "authorized_keys"
+    keys_path.parent.mkdir()
+    keys_path.write_bytes(b"local")
+    (tmp_path / ".ssh" / "authorized_keys.1").write_bytes(b"older")
+    monkeypatch.chdir(tmp_path)
+
+    with (
+        unittest.mock.patch.object(
+            sys.modules["gdown.download_folder"],
+            "_download_and_parse_google_drive_link",
+            return_value=root,
+        ),
+        unittest.mock.patch(
+            "requests.sessions.Session.get",
+            return_value=build_response(
+                headers={
+                    "Content-Disposition": 'attachment; filename="authorized_keys"'
+                },
+                chunks=[b"remote"],
+            ),
+        ),
+    ):
+        files = download_folder(
+            id="root_id",
+            output=".ssh",
+            quiet=True,
+            use_cookies=False,
+        )
+
+    assert [Path(file) for file in files] == [
+        Path(".ssh") / "authorized_keys.2",
+        Path(".ssh") / "config",
+    ]
+    assert (tmp_path / ".ssh" / "authorized_keys.2").read_bytes() == b"remote"
+    assert (tmp_path / ".ssh" / "config").read_bytes() == b"remote"
+    assert keys_path.read_bytes() == b"local"
+    assert (tmp_path / ".ssh" / "authorized_keys.1").read_bytes() == b"older"
 
 
 def test_download_folder_lists_existing_server_named_root(

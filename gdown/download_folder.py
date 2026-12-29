@@ -14,6 +14,7 @@ import bs4
 import requests
 
 from .download import GoogleDriveFileToDownload
+from .download import _first_unused_path
 from .download import _get_session
 from .download import _sanitize_filename
 from .download import _validate_retries
@@ -98,6 +99,9 @@ def download_folder(
         Without output, or with output ending in a path separator, the folder
         is saved under its Google Drive name, and the download fails if that
         path already exists unless resume, clobber, or skip_download is True.
+        An existing output directory is merged into; a file whose name is
+        already taken there is saved as name.1, name.2, ... unless resume or
+        clobber is True.
     quiet:
         Suppress terminal output.
     proxy:
@@ -134,7 +138,9 @@ def download_folder(
         downloads. Folder discovery and skip_download do not retry.
     clobber:
         Download into an existing folder named after the Google Drive folder,
-        replacing the files it holds. Default is False.
+        replacing the files it holds. Default is False. Also replaces a file
+        whose name is taken in an output directory instead of saving the
+        download as name.1, name.2, ...
 
     Returns
     -------
@@ -235,6 +241,10 @@ def download_folder(
             download_output = (
                 None if skip_download else osp.dirname(local_path) + osp.sep
             )
+        elif not (resume or clobber) and osp.lexists(local_path):
+            # Keep the local file and save the download next to it, as a
+            # single-file download does, instead of replacing it.
+            download_output = _first_unused_path(path=local_path)
         try:
             downloaded_file = download(
                 url="https://drive.google.com/uc?id=" + gdrive_file.id,
@@ -250,7 +260,7 @@ def download_folder(
                 skip_download=skip_download,
                 timeout=timeout,
                 retries=retries,
-                clobber=True,
+                clobber=clobber,
             )
         except DownloadError as e:
             if skip_download:
